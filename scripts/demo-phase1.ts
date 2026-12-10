@@ -19,7 +19,7 @@ import { formatMinor } from "../lib/money/currency.ts";
 import { AttemptRecorder, InMemoryAttemptStore } from "../lib/payments/attempt-recorder.ts";
 import type { AuthorizationRequest } from "../lib/processors/contract.ts";
 import type { PaymentRequest, SyntheticCredential } from "../lib/payments/types.ts";
-import { NOVACOMMERCE_WORLD_V1 } from "../simulator/config/world.ts";
+import { NOVACOMMERCE_WORLD_CURRENT } from "../simulator/config/world.ts";
 import { generatePopulation } from "../simulator/generators/population.ts";
 import { HiddenWorld } from "../simulator/hidden/world.ts";
 import { SimulatedProcessor } from "../simulator/processor-behaviors/simulated-processor.ts";
@@ -30,7 +30,7 @@ const jsonOnly = process.argv.includes("--json");
 
 const pop = generatePopulation({
   seed: SEED,
-  world: NOVACOMMERCE_WORLD_V1,
+  world: NOVACOMMERCE_WORLD_CURRENT,
   merchant: NOVACOMMERCE_V1,
   fx: SYNTHETIC_FX_V1,
   requestCount: 5_000,

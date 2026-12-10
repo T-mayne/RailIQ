@@ -8,29 +8,35 @@ import {
 } from "../fixtures/world.ts";
 import { runProcessorContractTests } from "./processor-contract.ts";
 
-runProcessorContractTests({
-  name: "simulated psp_a",
-  approvable() {
-    const pop = smallPopulation();
-    const payment = servablePayment(pop, 0);
-    const { processor } = makeProcessor({
-      injections: { [payment.payment_id]: { psp_a: { kind: "approve" } } },
-    });
-    return { processor, request: authRequestFor(pop, payment) };
-  },
-  declinable() {
-    const pop = smallPopulation();
-    const payment = servablePayment(pop, 1);
-    const { processor } = makeProcessor({
-      injections: {
-        [payment.payment_id]: {
-          "*": { kind: "shared_issuer_decline", reason: "insufficient_funds" },
+for (const provider of ["psp_a", "psp_b", "psp_c"] as const) {
+  runProcessorContractTests({
+    name: `simulated ${provider}`,
+    approvable() {
+      const pop = smallPopulation();
+      const payment = servablePayment(pop, 0, provider);
+      const { processor } = makeProcessor(
+        { injections: { [payment.payment_id]: { [provider]: { kind: "approve" } } } },
+        provider,
+      );
+      return { processor, request: authRequestFor(pop, payment, {}, provider) };
+    },
+    declinable() {
+      const pop = smallPopulation();
+      const payment = servablePayment(pop, 1, provider);
+      const { processor } = makeProcessor(
+        {
+          injections: {
+            [payment.payment_id]: {
+              "*": { kind: "shared_issuer_decline", reason: "insufficient_funds" },
+            },
+          },
         },
-      },
-    });
-    return { processor, request: authRequestFor(pop, payment) };
-  },
-});
+        provider,
+      );
+      return { processor, request: authRequestFor(pop, payment, {}, provider) };
+    },
+  });
+}
 
 describe("simulated psp_a: failure semantics", () => {
   it("technical failure is a confirmed failure with no provider-side authorization", async () => {

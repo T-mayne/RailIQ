@@ -20,7 +20,7 @@ import { configHash, type WorldConfig } from "../config/world.ts";
  * so the same (seed, config version) always yields byte-identical output.
  */
 
-export const GENERATOR_VERSION = "population-generator.v1";
+export const GENERATOR_VERSION = "population-generator.v2";
 
 export interface Population {
   seed: number;
@@ -73,7 +73,12 @@ function apportion(weights: number[], total: number): number[] {
   return floors;
 }
 
-export function hourlyIntensity(world: WorldConfig): number[] {
+/**
+ * Relative traffic intensity per scenario hour. `offsetHours` evaluates the hour-of-day and
+ * day-of-week profiles in a local time zone (issuer_local mode); 0 means UTC.
+ * Demand events are global UTC windows in both modes.
+ */
+export function hourlyIntensity(world: WorldConfig, offsetHours = 0): number[] {
   const start = new Date(world.scenario_start).getTime();
   const hours = world.scenario_days * 24;
   const events = world.demand_events.map((e) => ({
@@ -83,7 +88,7 @@ export function hourlyIntensity(world: WorldConfig): number[] {
   }));
   return Array.from({ length: hours }, (_, h) => {
     const t = start + h * HOUR_MS;
-    const d = new Date(t);
+    const d = new Date(t + offsetHours * HOUR_MS);
     let w = world.hourly_intensity[d.getUTCHours()]! * world.weekday_intensity[d.getUTCDay()]!;
     for (const e of events) if (t >= e.start && t < e.end) w *= e.multiplier;
     return w;
@@ -146,15 +151,49 @@ export function generatePopulation(opts: GenerateOptions): Population {
   }
 
   // --- Arrival times (deterministic apportionment, then seeded within-hour offsets) -----
-  const counts = apportion(hourlyIntensity(world), requestCount);
-  const arrivals: number[] = [];
-  counts.forEach((count, h) => {
-    const rng = rngFor(seed, v, "arrivals", h);
-    for (let k = 0; k < count; k++) {
-      arrivals.push(scenarioStartMs + h * HOUR_MS + rng.int(0, HOUR_MS - 1));
-    }
+  // utc_global (v1): one global UTC profile; the customer (and so the country) is drawn later.
+  // issuer_local (v2): requests are apportioned to countries exactly, then to hours using each
+  // country's local-time profile, and the customer is drawn from that country's pool.
+  const arrivals: Array<{ ts: number; country: CountryCode | null }> = [];
+  if ((world.diurnal_mode ?? "utc_global") === "issuer_local") {
+    const countries = Object.keys(world.issuer_country_weights).sort() as CountryCode[];
+    const perCountry = apportion(
+      countries.map((c) => world.issuer_country_weights[c]!),
+      requestCount,
+    );
+    countries.forEach((country, ci) => {
+      const offset = world.utc_offset_hours?.[country] ?? 0;
+      const counts = apportion(hourlyIntensity(world, offset), perCountry[ci]!);
+      counts.forEach((count, h) => {
+        const rng = rngFor(seed, v, "arrivals", country, h);
+        for (let k = 0; k < count; k++) {
+          arrivals.push({ ts: scenarioStartMs + h * HOUR_MS + rng.int(0, HOUR_MS - 1), country });
+        }
+      });
+    });
+    arrivals.sort((a, b) => a.ts - b.ts || a.country!.localeCompare(b.country!));
+  } else {
+    const counts = apportion(hourlyIntensity(world), requestCount);
+    counts.forEach((count, h) => {
+      const rng = rngFor(seed, v, "arrivals", h);
+      for (let k = 0; k < count; k++) {
+        arrivals.push({
+          ts: scenarioStartMs + h * HOUR_MS + rng.int(0, HOUR_MS - 1),
+          country: null,
+        });
+      }
+    });
+    arrivals.sort((a, b) => a.ts - b.ts);
+  }
+
+  // Per-country customer pools (issuer_local mode). The first 20% of each pool is the
+  // "repeat" segment, mirroring the global pool used by utc_global mode.
+  const poolByCountry = new Map<CountryCode, number[]>();
+  customers.forEach((c, idx) => {
+    const list = poolByCountry.get(c.home_country) ?? [];
+    list.push(idx);
+    poolByCountry.set(c.home_country, list);
   });
-  arrivals.sort((a, b) => a - b);
 
   // --- Payment requests ---------------------------------------------------------------
   const repeatPoolSize = Math.max(1, Math.floor(customerCount * 0.2));
@@ -162,14 +201,24 @@ export function generatePopulation(opts: GenerateOptions): Population {
     world.amount_buckets.map((b, i) => [String(i), b.weight]),
   ) as Record<string, number>;
 
-  const requests: PaymentRequest[] = arrivals.map((ts, i) => {
+  const requests: PaymentRequest[] = arrivals.map(({ ts, country: arrivalCountry }, i) => {
     const paymentId = `pay_${pad(i + 1)}`;
     const rng = rngFor(seed, v, "payment", paymentId);
 
-    const fromRepeatPool = customerCount > 1 && rng.chance(world.repeat_customer_share);
-    const customerIdx = fromRepeatPool
-      ? rng.int(0, repeatPoolSize - 1)
-      : rng.int(Math.min(repeatPoolSize, customerCount - 1), customerCount - 1);
+    let customerIdx: number;
+    const pool = arrivalCountry ? poolByCountry.get(arrivalCountry) : undefined;
+    if (pool && pool.length > 0) {
+      const repeatSize = Math.max(1, Math.floor(pool.length * 0.2));
+      const fromRepeat = pool.length > 1 && rng.chance(world.repeat_customer_share);
+      customerIdx = fromRepeat
+        ? pool[rng.int(0, repeatSize - 1)]!
+        : pool[rng.int(Math.min(repeatSize, pool.length - 1), pool.length - 1)]!;
+    } else {
+      const fromRepeatPool = customerCount > 1 && rng.chance(world.repeat_customer_share);
+      customerIdx = fromRepeatPool
+        ? rng.int(0, repeatPoolSize - 1)
+        : rng.int(Math.min(repeatPoolSize, customerCount - 1), customerCount - 1);
+    }
     const owned = credsByCustomer[customerIdx]!;
     const credential = owned.length > 1 && rng.chance(0.3) ? owned[1]! : owned[0]!;
 

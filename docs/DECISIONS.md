@@ -96,3 +96,57 @@ exists, so currency-eligibility gaps (e.g. GHS unsupported) occur naturally in l
 (first delivery). RailIQ code receives them through the same contract as natural events.
 **Consequences.** Demonstrations are real engine behaviour; natural (non-injected) batches are
 also shown so the injected cases aren't the only evidence.
+
+## ADR-011 Blocked cards consume the shared-decline budget (2026-12-09, accepted — bug fix)
+
+**Context.** M2 simulator QA (100k requests × 3 providers) found observed approval below the
+hidden target in most segments, flagged at |z| = 5.2 for PSP A US Visa. Cause: the persistent
+blocked-card condition (0.3% of credentials) was applied in addition to the shared-decline
+probability q, breaking the documented identity P(approve on i) = target_i.
+**Decision.** Treat q as the total shared-decline probability: blocked (b) first, then other
+shared conditions with q' = (q − b)/(1 − b). The 0.995 probability ceiling guarantees q ≥ b
+(guard test added).
+**Consequences.** QA re-run: no segment flagged at |z| > 3; z-scores balanced around zero. M1
+natural-batch figures were produced with the biased model. They were illustrative only and are
+superseded; the M1 report is left unchanged as a historical record, with a note added.
+
+## ADR-012 Time-windowed, segment-scoped scenario conditions (2026-12-09, accepted)
+
+**Context.** Spec §06/§14/§16 requires outages, partial regional/account degradation,
+capacity limits, drift and correlated outages on a virtual clock.
+**Decision.** `Scenario.windows[]` with `[start, end)`, provider or `"*"`, optional scope
+(issuer country, currency, network). `resolveConditions` merges static and active window
+conditions with fixed rules (OR, AND, multiply, add, min, max). Provider-wide queries
+(e.g. `getHealth`) ignore scoped windows.
+**Consequences.** Scenarios are declarative, versioned data. Self-reported health can be
+"operational" while a region is degraded, which is realistic and forces RailIQ (M6) to rely
+on its own observed metrics.
+
+## ADR-013 World v2: issuer-local time of day; v1 stays reproducible (2026-12-09, accepted)
+
+**Context.** M1 used one UTC diurnal profile (a known simplification). Changing v1 would
+break reproducibility of the M1 dataset.
+**Decision.** Add optional `diurnal_mode`/`utc_offset_hours` to the schema (absent in v1, so the
+v1 object and hash are unchanged). `novacommerce.world.v2` uses issuer-local mode with exact
+country apportionment and per-country customer pools. v2 is the default
+(`NOVACOMMERCE_WORLD_CURRENT`); `--world v1` reproduces M1. A regression test pins the v1 CSV hash.
+**Consequences.** Country mix is now exact rather than sampled. Generator version is bumped to v2.
+
+## ADR-014 Fee-change scenarios deferred to M4 (2026-12-09, accepted)
+
+**Context.** The M2 plan listed fee changes. Fees are router-visible pricing configuration
+(spec §11), and actual fee records belong to reconciliation (M12). No pricing engine exists yet.
+**Decision.** Implement fee-change scenarios with the versioned pricing engine in M4, as a
+pricing-version change at a virtual time, plus actual-fee variance for reconciliation in M12.
+**Consequences.** Scenario C (pricing change) in the experiment lab depends on M4.
+
+## ADR-015 Simulated webhook signing; verification lives in RailIQ (2026-12-09, accepted)
+
+**Context.** Spec §06/§14: signed, trusted event delivery with duplication and reordering.
+**Decision.** Timestamped HMAC-SHA256 over the raw body (`t=…,v1=…`), modeled on common
+provider schemes without claiming any provider's exact format. Signing is in the simulator
+(`simulator/events/delivery.ts`); verification is in `lib/events/signature.ts` because
+verification is RailIQ's responsibility. The Stripe sandbox (M11) will use Stripe's official
+verification instead.
+**Consequences.** M6 ingestion can be tested end-to-end against realistic adversarial delivery
+(duplicates, reordering, drops, tampering, stale timestamps).

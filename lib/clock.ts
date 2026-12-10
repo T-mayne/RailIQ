@@ -23,6 +23,12 @@ export class VirtualClock implements Clock {
     this.ms += ms;
   }
 
+  /** Move forward to `to` if it is later than now; otherwise do nothing. */
+  advanceTo(to: string | Date): void {
+    const next = new Date(to).getTime();
+    if (next > this.ms) this.ms = next;
+  }
+
   set(to: string | Date): void {
     const next = new Date(to).getTime();
     if (next < this.ms) throw new Error("VirtualClock can only move forward");

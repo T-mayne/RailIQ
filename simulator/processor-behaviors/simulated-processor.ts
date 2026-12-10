@@ -20,7 +20,12 @@ import type {
 import type { ProviderId } from "../../lib/payments/types.ts";
 import { PROVIDER_BEHAVIOR_V1, RAW_CODES, type ProviderBehavior } from "../hidden/behavior.ts";
 import type { HiddenWorld } from "../hidden/world.ts";
-import type { Injection, ProviderConditions } from "../scenarios/scenario.ts";
+import {
+  resolveConditions,
+  type Injection,
+  type ProviderConditions,
+  type RequestScope,
+} from "../scenarios/scenario.ts";
 
 /**
  * An independent simulated processor (Section 06).
@@ -51,8 +56,13 @@ export interface ProviderPaymentRecord {
   visible_at: string;
 }
 
+/**
+ * A provider-side event. Carries a status snapshot and a per-payment sequence number so a
+ * consumer can detect stale or out-of-order events (spec §14). Delivered by EventDeliveryChannel.
+ */
 export interface ProviderEvent {
   event_id: string;
+  provider_id: ProviderId;
   type:
     | "authorization.succeeded"
     | "authorization.failed"
@@ -61,6 +71,17 @@ export interface ProviderEvent {
     | "refund.succeeded"
     | "authorization.voided";
   provider_reference: string;
+  provider_operation_key: string;
+  merchant_reference: string;
+  /** Provider status immediately after the change that produced this event. */
+  status: ProviderPaymentState;
+  raw_code: string;
+  amount_authorized_minor: number;
+  amount_captured_minor: number;
+  amount_refunded_minor: number;
+  currency: CurrencyCode;
+  /** Monotonic per provider_reference, starting at 1. */
+  sequence: number;
   created_at: string;
 }
 
@@ -96,6 +117,8 @@ export class SimulatedProcessor implements PaymentProcessor {
   private readonly deliveries = new Map<string, number>();
   private readonly authentications = new Map<string, string>(); // authentication_id -> ref
   private readonly outbox: ProviderEvent[] = [];
+  private readonly sequences = new Map<string, number>();
+  private readonly minuteCounts = new Map<number, number>();
   private referenceCounter = 0;
 
   constructor(opts: SimulatedProcessorOptions) {
@@ -119,8 +142,14 @@ export class SimulatedProcessor implements PaymentProcessor {
     const key = request.provider_operation_key;
     const delivery = this.nextDelivery(key);
     const injection = delivery === 1 ? this.injectionFor(request.merchant_reference) : undefined;
-    const conditions = this.conditions();
-    const latency = this.sampleLatency(request.merchant_reference, "authorize", delivery);
+    const scope = scopeOf(request);
+    const conditions = this.conditions(scope);
+    const latency = this.sampleLatency(
+      request.merchant_reference,
+      "authorize",
+      delivery,
+      conditions.latency_multiplier,
+    );
 
     // 1. Request lost in transit: nothing reaches the provider, nothing is recorded.
     const lostRequest =
@@ -149,7 +178,7 @@ export class SimulatedProcessor implements PaymentProcessor {
       };
     }
     if (!stored) {
-      const trueResult = this.executeAuthorization(request, latency, injection);
+      const trueResult = this.executeAuthorization(request, latency, injection, conditions);
       stored = {
         request_hash: requestHash,
         provider_reference: trueResult.provider_reference,
@@ -214,7 +243,7 @@ export class SimulatedProcessor implements PaymentProcessor {
       record.amount_captured_minor += request.amount_minor;
       record.status = "captured";
       record.raw_code = "captured";
-      this.emit("capture.succeeded", record.provider_reference);
+      this.emit("capture.succeeded", record);
       return null;
     });
   }
@@ -224,7 +253,7 @@ export class SimulatedProcessor implements PaymentProcessor {
       if (record.status !== "authorized") return "invalid_state";
       record.status = "voided";
       record.raw_code = "voided";
-      this.emit("authorization.voided", record.provider_reference);
+      this.emit("authorization.voided", record);
       return null;
     });
   }
@@ -243,11 +272,15 @@ export class SimulatedProcessor implements PaymentProcessor {
           ? "refunded"
           : "partially_refunded";
       record.raw_code = record.status;
-      this.emit("refund.succeeded", record.provider_reference);
+      this.emit("refund.succeeded", record);
       return null;
     });
   }
 
+  /**
+   * Self-reported health considers only provider-wide conditions. Like a public status page,
+   * it does not reveal account- or region-scoped degradation (spec §14).
+   */
   async getHealth(): Promise<ProcessorHealth> {
     const c = this.conditions();
     const status = c.outage
@@ -300,8 +333,16 @@ export class SimulatedProcessor implements PaymentProcessor {
     return this.world.scenario.seed;
   }
 
-  private conditions(): ProviderConditions {
-    return this.world.scenario.providers?.[this.providerId] ?? {};
+  private conditions(scope?: RequestScope): ProviderConditions {
+    return resolveConditions(this.world.scenario, this.providerId, this.clock.now(), scope);
+  }
+
+  /** Counts executed authorizations in the current virtual minute; true if over capacity. */
+  private overCapacity(capacity: number | undefined): boolean {
+    const minute = Math.floor(this.clock.now().getTime() / 60_000);
+    const n = (this.minuteCounts.get(minute) ?? 0) + 1;
+    this.minuteCounts.set(minute, n);
+    return capacity !== undefined && n > capacity;
   }
 
   private injectionFor(paymentId: string): Injection | undefined {
@@ -333,7 +374,7 @@ export class SimulatedProcessor implements PaymentProcessor {
     };
   }
 
-  private sampleLatency(paymentId: string, op: string, delivery: number): number {
+  private sampleLatency(paymentId: string, op: string, delivery: number, multiplier = 1): number {
     const rng = rngFor(this.seed, "latency", paymentId, this.providerId, op, delivery);
     const b = this.behavior;
     let ms = b.latency_median_ms * Math.exp(b.latency_sigma * rng.normal());
@@ -341,7 +382,7 @@ export class SimulatedProcessor implements PaymentProcessor {
       const [lo, hi] = b.latency_outlier_multiplier;
       ms *= lo + rng.next() * (hi - lo);
     }
-    ms *= this.conditions().latency_multiplier ?? 1;
+    ms *= multiplier;
     return Math.max(15, Math.round(ms));
   }
 
@@ -360,11 +401,23 @@ export class SimulatedProcessor implements PaymentProcessor {
     return `${this.providerId}_pi_${String(this.referenceCounter).padStart(8, "0")}`;
   }
 
-  private emit(type: ProviderEvent["type"], providerReference: string): void {
+  private emit(type: ProviderEvent["type"], record: ProviderPaymentRecord): void {
+    const sequence = (this.sequences.get(record.provider_reference) ?? 0) + 1;
+    this.sequences.set(record.provider_reference, sequence);
     this.outbox.push({
       event_id: `${this.providerId}_evt_${String(this.outbox.length + 1).padStart(8, "0")}`,
+      provider_id: this.providerId,
       type,
-      provider_reference: providerReference,
+      provider_reference: record.provider_reference,
+      provider_operation_key: record.provider_operation_key,
+      merchant_reference: record.merchant_reference,
+      status: record.status,
+      raw_code: record.raw_code,
+      amount_authorized_minor: record.amount_authorized_minor,
+      amount_captured_minor: record.amount_captured_minor,
+      amount_refunded_minor: record.amount_refunded_minor,
+      currency: record.currency,
+      sequence,
       created_at: this.now(),
     });
   }
@@ -378,10 +431,10 @@ export class SimulatedProcessor implements PaymentProcessor {
     request: AuthorizationRequest,
     latency: number,
     injection: Injection | undefined,
+    conditions: ProviderConditions,
   ): AuthorizationResult {
     const credential = this.world.credential(request.credential.credential_id);
     const pid = request.merchant_reference;
-    const conditions = this.conditions();
 
     // Resuming after customer authentication: continue the same provider payment.
     if (request.authentication) {
@@ -413,7 +466,7 @@ export class SimulatedProcessor implements PaymentProcessor {
       return this.issuerDecision(record, request, latency, injection, true);
     }
 
-    const record = this.createRecord(request, latency);
+    const record = this.createRecord(request, latency, conditions.status_visibility_lag_ms ?? 0);
 
     const capabilityFailure =
       !credential ||
@@ -437,6 +490,16 @@ export class SimulatedProcessor implements PaymentProcessor {
         record,
         "failed",
         "service_unavailable",
+        "processor_unavailable",
+        "technical",
+        latency,
+      );
+    }
+    if (this.overCapacity(conditions.capacity_per_minute)) {
+      return this.settle(
+        record,
+        "failed",
+        "429_capacity_exceeded",
         "processor_unavailable",
         "technical",
         latency,
@@ -498,7 +561,7 @@ export class SimulatedProcessor implements PaymentProcessor {
       this.authentications.set(authenticationId, record.provider_reference);
       record.status = "requires_action";
       record.raw_code = "authentication_required";
-      this.emit("payment.requires_action", record.provider_reference);
+      this.emit("payment.requires_action", record);
       return {
         outcome: "requires_action",
         provider_reference: record.provider_reference,
@@ -514,7 +577,13 @@ export class SimulatedProcessor implements PaymentProcessor {
         ? injection.reason
         : forceApprove
           ? null
-          : this.world.sharedCondition(pid, credential, request.amount_minor, request.currency);
+          : this.world.sharedCondition(
+              pid,
+              credential,
+              request.amount_minor,
+              request.currency,
+              this.clock.now(),
+            );
     if (shared === "card_blocked") {
       return this.settle(
         record,
@@ -537,6 +606,7 @@ export class SimulatedProcessor implements PaymentProcessor {
         this.providerId,
         request.amount_minor,
         request.currency,
+        this.clock.now(),
       );
     if (!approved) {
       return this.settle(
@@ -554,7 +624,7 @@ export class SimulatedProcessor implements PaymentProcessor {
     record.amount_authorized_minor = request.amount_minor;
     if (request.capture_method === "automatic") record.amount_captured_minor = request.amount_minor;
     record.updated_at = this.now();
-    this.emit("authorization.succeeded", record.provider_reference);
+    this.emit("authorization.succeeded", record);
     return {
       outcome: "authorized",
       provider_reference: record.provider_reference,
@@ -565,9 +635,12 @@ export class SimulatedProcessor implements PaymentProcessor {
     };
   }
 
-  private createRecord(request: AuthorizationRequest, latency: number): ProviderPaymentRecord {
+  private createRecord(
+    request: AuthorizationRequest,
+    latency: number,
+    lag: number,
+  ): ProviderPaymentRecord {
     const now = this.clock.now();
-    const lag = this.conditions().status_visibility_lag_ms ?? 0;
     const record: ProviderPaymentRecord = {
       provider_reference: this.newReference(),
       provider_operation_key: request.provider_operation_key,
@@ -601,7 +674,7 @@ export class SimulatedProcessor implements PaymentProcessor {
     record.status = status;
     record.raw_code = rawCode;
     record.updated_at = this.now();
-    this.emit("authorization.failed", record.provider_reference);
+    this.emit("authorization.failed", record);
     return {
       outcome: "declined",
       provider_reference: record.provider_reference,
@@ -665,4 +738,12 @@ export class SimulatedProcessor implements PaymentProcessor {
     });
     return result;
   }
+}
+
+function scopeOf(request: AuthorizationRequest): RequestScope {
+  return {
+    issuer_country: request.credential.issuer_country,
+    currency: request.currency,
+    card_network: request.credential.card_network,
+  };
 }

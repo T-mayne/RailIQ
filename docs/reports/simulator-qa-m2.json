@@ -1,0 +1,620 @@
+{
+  "generated_by": "scripts/simulator-qa.ts",
+  "evaluator_only": true,
+  "seed": 42,
+  "world_config_version": "novacommerce.world.v2",
+  "world_config_hash": "766d562e1ee81848",
+  "payments_csv_sha256": "1a503285c2bd7a8881db8889370995d76ac4e0ea039e25d34bf96989a8ed4c2f",
+  "runtime_ms": 7650,
+  "normal": {
+    "psp_a": {
+      "servable_requests": 84467,
+      "not_servable_requests": 15533,
+      "outcomes": {
+        "declined": 5278,
+        "authorized": 75611,
+        "requires_action": 3411,
+        "unknown": 167
+      },
+      "reasons": {
+        "unclassified_decline": 3177,
+        "approved": 75611,
+        "insufficient_funds": 890,
+        "invalid_credentials": 170,
+        "suspected_fraud": 304,
+        "authentication_required": 3411,
+        "unknown_outcome": 167,
+        "issuer_retry_prohibited": 583,
+        "confirmed_technical_failure": 154
+      },
+      "technical_failure_rate": 0.0018,
+      "configured_technical_error_rate": 0.002,
+      "unknown_rate": 0.002,
+      "latency_ms": {
+        "p50": 240,
+        "p95": 398,
+        "p99": 506,
+        "configured_median": 240
+      }
+    },
+    "psp_b": {
+      "servable_requests": 90106,
+      "not_servable_requests": 9894,
+      "outcomes": {
+        "authorized": 80645,
+        "declined": 5502,
+        "unknown": 246,
+        "requires_action": 3713
+      },
+      "reasons": {
+        "approved": 80645,
+        "unclassified_decline": 3097,
+        "insufficient_funds": 988,
+        "invalid_credentials": 194,
+        "suspected_fraud": 335,
+        "unknown_outcome": 246,
+        "authentication_required": 3713,
+        "confirmed_technical_failure": 287,
+        "issuer_retry_prohibited": 601
+      },
+      "technical_failure_rate": 0.0032,
+      "configured_technical_error_rate": 0.003,
+      "unknown_rate": 0.0027,
+      "latency_ms": {
+        "p50": 310,
+        "p95": 513,
+        "p99": 647,
+        "configured_median": 310
+      }
+    },
+    "psp_c": {
+      "servable_requests": 70853,
+      "not_servable_requests": 29147,
+      "outcomes": {
+        "authorized": 62276,
+        "declined": 5391,
+        "requires_action": 3101,
+        "unknown": 85
+      },
+      "reasons": {
+        "approved": 62276,
+        "unclassified_decline": 3551,
+        "insufficient_funds": 705,
+        "invalid_credentials": 138,
+        "authentication_required": 3101,
+        "confirmed_technical_failure": 288,
+        "suspected_fraud": 244,
+        "issuer_retry_prohibited": 465,
+        "unknown_outcome": 85
+      },
+      "technical_failure_rate": 0.0041,
+      "configured_technical_error_rate": 0.004,
+      "unknown_rate": 0.0012,
+      "latency_ms": {
+        "p50": 191,
+        "p95": 314,
+        "p99": 399,
+        "configured_median": 190
+      }
+    }
+  },
+  "calibration": {
+    "psp_a": [
+      {
+        "segment": "BR:amex",
+        "n": 164,
+        "observed": 0.9207,
+        "expected": 0.9303,
+        "z": -0.48,
+        "flag": false
+      },
+      {
+        "segment": "BR:mastercard",
+        "n": 5282,
+        "observed": 0.8923,
+        "expected": 0.8936,
+        "z": -0.3,
+        "flag": false
+      },
+      {
+        "segment": "BR:visa",
+        "n": 3612,
+        "observed": 0.9355,
+        "expected": 0.9336,
+        "z": 0.47,
+        "flag": false
+      },
+      {
+        "segment": "DE:amex",
+        "n": 413,
+        "observed": 0.9104,
+        "expected": 0.9194,
+        "z": -0.67,
+        "flag": false
+      },
+      {
+        "segment": "DE:mastercard",
+        "n": 6056,
+        "observed": 0.9196,
+        "expected": 0.9206,
+        "z": -0.28,
+        "flag": false
+      },
+      {
+        "segment": "DE:visa",
+        "n": 5925,
+        "observed": 0.8989,
+        "expected": 0.9007,
+        "z": -0.46,
+        "flag": false
+      },
+      {
+        "segment": "GB:amex",
+        "n": 879,
+        "observed": 0.9397,
+        "expected": 0.9358,
+        "z": 0.47,
+        "flag": false
+      },
+      {
+        "segment": "GB:mastercard",
+        "n": 8501,
+        "observed": 0.9242,
+        "expected": 0.9269,
+        "z": -0.93,
+        "flag": false
+      },
+      {
+        "segment": "GB:visa",
+        "n": 7698,
+        "observed": 0.9344,
+        "expected": 0.9367,
+        "z": -0.83,
+        "flag": false
+      },
+      {
+        "segment": "GH:mastercard",
+        "n": 1319,
+        "observed": 0.8976,
+        "expected": 0.9054,
+        "z": -0.97,
+        "flag": false
+      },
+      {
+        "segment": "GH:visa",
+        "n": 1004,
+        "observed": 0.9193,
+        "expected": 0.9335,
+        "z": -1.8,
+        "flag": false
+      },
+      {
+        "segment": "IN:amex",
+        "n": 68,
+        "observed": 0.9265,
+        "expected": 0.9303,
+        "z": -0.12,
+        "flag": false
+      },
+      {
+        "segment": "IN:mastercard",
+        "n": 1391,
+        "observed": 0.9317,
+        "expected": 0.9301,
+        "z": 0.23,
+        "flag": false
+      },
+      {
+        "segment": "IN:visa",
+        "n": 2035,
+        "observed": 0.8796,
+        "expected": 0.8795,
+        "z": 0.01,
+        "flag": false
+      },
+      {
+        "segment": "US:amex",
+        "n": 5410,
+        "observed": 0.9464,
+        "expected": 0.945,
+        "z": 0.46,
+        "flag": false
+      },
+      {
+        "segment": "US:mastercard",
+        "n": 11251,
+        "observed": 0.9463,
+        "expected": 0.9455,
+        "z": 0.38,
+        "flag": false
+      },
+      {
+        "segment": "US:visa",
+        "n": 19872,
+        "observed": 0.9729,
+        "expected": 0.9753,
+        "z": -2.22,
+        "flag": false
+      }
+    ],
+    "psp_b": [
+      {
+        "segment": "BR:amex",
+        "n": 166,
+        "observed": 0.8916,
+        "expected": 0.9183,
+        "z": -1.26,
+        "flag": false
+      },
+      {
+        "segment": "BR:mastercard",
+        "n": 5286,
+        "observed": 0.9421,
+        "expected": 0.9411,
+        "z": 0.3,
+        "flag": false
+      },
+      {
+        "segment": "BR:visa",
+        "n": 3573,
+        "observed": 0.923,
+        "expected": 0.921,
+        "z": 0.45,
+        "flag": false
+      },
+      {
+        "segment": "DE:amex",
+        "n": 401,
+        "observed": 0.9302,
+        "expected": 0.9314,
+        "z": -0.1,
+        "flag": false
+      },
+      {
+        "segment": "DE:mastercard",
+        "n": 6050,
+        "observed": 0.9365,
+        "expected": 0.9332,
+        "z": 1.05,
+        "flag": false
+      },
+      {
+        "segment": "DE:visa",
+        "n": 5929,
+        "observed": 0.9621,
+        "expected": 0.9634,
+        "z": -0.57,
+        "flag": false
+      },
+      {
+        "segment": "GB:amex",
+        "n": 899,
+        "observed": 0.9444,
+        "expected": 0.9295,
+        "z": 1.74,
+        "flag": false
+      },
+      {
+        "segment": "GB:mastercard",
+        "n": 8539,
+        "observed": 0.9725,
+        "expected": 0.9707,
+        "z": 0.97,
+        "flag": false
+      },
+      {
+        "segment": "GB:visa",
+        "n": 7687,
+        "observed": 0.9325,
+        "expected": 0.9305,
+        "z": 0.68,
+        "flag": false
+      },
+      {
+        "segment": "GH:mastercard",
+        "n": 1298,
+        "observed": 0.9045,
+        "expected": 0.8997,
+        "z": 0.57,
+        "flag": false
+      },
+      {
+        "segment": "GH:visa",
+        "n": 984,
+        "observed": 0.9238,
+        "expected": 0.9284,
+        "z": -0.56,
+        "flag": false
+      },
+      {
+        "segment": "IN:amex",
+        "n": 182,
+        "observed": 0.9066,
+        "expected": 0.9178,
+        "z": -0.55,
+        "flag": false
+      },
+      {
+        "segment": "IN:mastercard",
+        "n": 3360,
+        "observed": 0.9173,
+        "expected": 0.9186,
+        "z": -0.28,
+        "flag": false
+      },
+      {
+        "segment": "IN:visa",
+        "n": 5102,
+        "observed": 0.9273,
+        "expected": 0.9285,
+        "z": -0.35,
+        "flag": false
+      },
+      {
+        "segment": "US:amex",
+        "n": 5487,
+        "observed": 0.9317,
+        "expected": 0.93,
+        "z": 0.49,
+        "flag": false
+      },
+      {
+        "segment": "US:mastercard",
+        "n": 11236,
+        "observed": 0.9341,
+        "expected": 0.9301,
+        "z": 1.65,
+        "flag": false
+      },
+      {
+        "segment": "US:visa",
+        "n": 19895,
+        "observed": 0.9394,
+        "expected": 0.94,
+        "z": -0.35,
+        "flag": false
+      }
+    ],
+    "psp_c": [
+      {
+        "segment": "BR:mastercard",
+        "n": 1599,
+        "observed": 0.9181,
+        "expected": 0.9033,
+        "z": 2,
+        "flag": false
+      },
+      {
+        "segment": "BR:visa",
+        "n": 1079,
+        "observed": 0.9212,
+        "expected": 0.9132,
+        "z": 0.93,
+        "flag": false
+      },
+      {
+        "segment": "DE:mastercard",
+        "n": 6053,
+        "observed": 0.92,
+        "expected": 0.9184,
+        "z": 0.47,
+        "flag": false
+      },
+      {
+        "segment": "DE:visa",
+        "n": 5879,
+        "observed": 0.9291,
+        "expected": 0.929,
+        "z": 0.02,
+        "flag": false
+      },
+      {
+        "segment": "GB:mastercard",
+        "n": 8486,
+        "observed": 0.904,
+        "expected": 0.9073,
+        "z": -1.07,
+        "flag": false
+      },
+      {
+        "segment": "GB:visa",
+        "n": 7687,
+        "observed": 0.9182,
+        "expected": 0.9173,
+        "z": 0.29,
+        "flag": false
+      },
+      {
+        "segment": "GH:mastercard",
+        "n": 1311,
+        "observed": 0.9184,
+        "expected": 0.933,
+        "z": -2.12,
+        "flag": false
+      },
+      {
+        "segment": "GH:visa",
+        "n": 981,
+        "observed": 0.9062,
+        "expected": 0.9107,
+        "z": -0.5,
+        "flag": false
+      },
+      {
+        "segment": "IN:mastercard",
+        "n": 1377,
+        "observed": 0.9172,
+        "expected": 0.9131,
+        "z": 0.54,
+        "flag": false
+      },
+      {
+        "segment": "IN:visa",
+        "n": 2035,
+        "observed": 0.8545,
+        "expected": 0.872,
+        "z": -2.36,
+        "flag": false
+      },
+      {
+        "segment": "US:mastercard",
+        "n": 11180,
+        "observed": 0.921,
+        "expected": 0.9186,
+        "z": 0.93,
+        "flag": false
+      },
+      {
+        "segment": "US:visa",
+        "n": 19780,
+        "observed": 0.9468,
+        "expected": 0.9484,
+        "z": -1.03,
+        "flag": false
+      }
+    ]
+  },
+  "calibration_flags_abs_z_gt_3": [],
+  "scenarios": {
+    "psp_a_outage": {
+      "requests_in_window": 255,
+      "unavailable_in_window": 255,
+      "requests_outside": 2230,
+      "unavailable_outside": 0
+    },
+    "psp_a_uk_degradation": {
+      "gb": {
+        "degraded": {
+          "n": 528,
+          "technical_failures": 18
+        },
+        "normal": {
+          "n": 528,
+          "technical_failures": 0
+        }
+      },
+      "non_gb": {
+        "degraded": {
+          "n": 1861,
+          "technical_failures": 6
+        },
+        "normal": {
+          "n": 1861,
+          "technical_failures": 6
+        }
+      },
+      "note": "Self-reported provider health stays 'operational' during scoped degradation (by design)."
+    },
+    "psp_b_latency_spike": {
+      "unknown_outcomes_spike_scenario": 59,
+      "unknown_outcomes_normal_scenario": 6,
+      "requests_in_window": 204,
+      "p99_latency_ms": {
+        "spike": 2580,
+        "normal": 683
+      }
+    },
+    "psp_c_capacity_black_friday": {
+      "requests": 6853,
+      "capacity_rejections": 2952,
+      "rejection_rate": 0.4308,
+      "cap_per_minute": 3
+    },
+    "correlated_outage": {
+      "psp_a": {
+        "requests_in_window": 51,
+        "unavailable": 51
+      },
+      "psp_b": {
+        "requests_in_window": 56,
+        "unavailable": 56
+      },
+      "psp_c": {
+        "requests_in_window": 43,
+        "unavailable": 43
+      }
+    },
+    "uk_mastercard_drift": {
+      "psp_a": {
+        "before": {
+          "n": 3575,
+          "observed": 0.9211,
+          "expected": 0.927
+        },
+        "after": {
+          "n": 4926,
+          "observed": 0.9667,
+          "expected": 0.9667
+        }
+      },
+      "psp_b": {
+        "before": {
+          "n": 3583,
+          "observed": 0.974,
+          "expected": 0.9709
+        },
+        "after": {
+          "n": 4956,
+          "observed": 0.8822,
+          "expected": 0.8905
+        }
+      }
+    },
+    "uk_mastercard_reverse_drift": {
+      "psp_a": {
+        "before": {
+          "n": 3575,
+          "observed": 0.9211,
+          "expected": 0.927
+        },
+        "after": {
+          "n": 4926,
+          "observed": 0.9257,
+          "expected": 0.9267
+        }
+      },
+      "psp_b": {
+        "before": {
+          "n": 3583,
+          "observed": 0.974,
+          "expected": 0.9709
+        },
+        "after": {
+          "n": 4956,
+          "observed": 0.9873,
+          "expected": 0.9879
+        }
+      }
+    }
+  },
+  "events": {
+    "normal": {
+      "events_seen": 9478,
+      "events_dropped": 0,
+      "deliveries_scheduled": 9759,
+      "deliveries_made": 9759,
+      "duplicate_deliveries": 281,
+      "out_of_order_first_deliveries": 1920,
+      "invalid_signatures": 0,
+      "delivery_delay_ms": {
+        "p50": 1475,
+        "p95": 5429,
+        "max": 26142
+      }
+    },
+    "event_delivery_disruption": {
+      "events_seen": 9478,
+      "events_dropped": 503,
+      "deliveries_scheduled": 11199,
+      "deliveries_made": 11199,
+      "duplicate_deliveries": 2224,
+      "out_of_order_first_deliveries": 2003,
+      "invalid_signatures": 0,
+      "delivery_delay_ms": {
+        "p50": 29482,
+        "p95": 108564,
+        "max": 522848
+      }
+    }
+  }
+}

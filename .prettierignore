@@ -3,3 +3,5 @@ node_modules
 data
 package-lock.json
 docs/spec
+docs/reports/SIMULATOR_QA_*.md
+docs/reports/*.json

@@ -47,7 +47,15 @@ export const WorldConfig = z.object({
   expired_credential_rate: z.number().min(0).max(1),
   authentication_capable_rate_by_country: z.record(CountryCode, z.number().min(0).max(1)),
   amount_buckets: z.array(AmountBucket).min(1),
-  /** Relative traffic intensity by UTC hour of day (24 values). */
+  /**
+   * utc_global (v1): hour-of-day profile evaluated in UTC for all traffic.
+   * issuer_local (v2+): evaluated in each issuer country's local time (utc_offset_hours).
+   * Optional so the v1 config object (and its hash) is unchanged.
+   */
+  diurnal_mode: z.enum(["utc_global", "issuer_local"]).optional(),
+  /** Representative standard-time UTC offset per country (single zone per country assumed). */
+  utc_offset_hours: z.record(CountryCode, z.number().min(-12).max(14)).optional(),
+  /** Relative traffic intensity by hour of day (24 values). */
   hourly_intensity: z.array(z.number().positive()).length(24),
   /** Relative traffic intensity by day of week, Sunday=0 (7 values). */
   weekday_intensity: z.array(z.number().positive()).length(7),
@@ -138,6 +146,21 @@ export const NOVACOMMERCE_WORLD_V1: WorldConfig = WorldConfig.parse({
     },
   ],
 });
+
+/**
+ * v2: same assumptions as v1, but traffic follows each issuer country's LOCAL time of day
+ * (closes the M1 simplification). Representative single offsets (standard time, no DST):
+ * US −6 (population-weighted midpoint), GB 0, DE +1, BR −3, IN +5.5, GH 0.
+ */
+export const NOVACOMMERCE_WORLD_V2: WorldConfig = WorldConfig.parse({
+  ...NOVACOMMERCE_WORLD_V1,
+  config_version: "novacommerce.world.v2",
+  diurnal_mode: "issuer_local",
+  utc_offset_hours: { US: -6, GB: 0, DE: 1, BR: -3, IN: 5.5, GH: 0 },
+});
+
+/** Current default world for new datasets and runs. v1 remains reproducible. */
+export const NOVACOMMERCE_WORLD_CURRENT = NOVACOMMERCE_WORLD_V2;
 
 /** Stable hash of a config, recorded in dataset metadata for reproducibility. */
 export function configHash(config: unknown): string {

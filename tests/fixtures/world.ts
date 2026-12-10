@@ -2,12 +2,13 @@ import { VirtualClock } from "../../lib/clock.ts";
 import { NOVACOMMERCE_V1, SYNTHETIC_FX_V1 } from "../../lib/config/merchant.ts";
 import type { AuthorizationRequest } from "../../lib/processors/contract.ts";
 import type { PaymentRequest, SyntheticCredential } from "../../lib/payments/types.ts";
-import { NOVACOMMERCE_WORLD_V1 } from "../../simulator/config/world.ts";
+import { NOVACOMMERCE_WORLD_CURRENT } from "../../simulator/config/world.ts";
 import { generatePopulation, type Population } from "../../simulator/generators/population.ts";
 import { HiddenWorld } from "../../simulator/hidden/world.ts";
 import { SimulatedProcessor } from "../../simulator/processor-behaviors/simulated-processor.ts";
 import type { Scenario } from "../../simulator/scenarios/scenario.ts";
 import type { ProviderId } from "../../lib/payments/types.ts";
+import { PROVIDER_BEHAVIOR_V1 } from "../../simulator/hidden/behavior.ts";
 
 let cached: Population | undefined;
 
@@ -15,7 +16,7 @@ let cached: Population | undefined;
 export function smallPopulation(): Population {
   cached ??= generatePopulation({
     seed: 42,
-    world: NOVACOMMERCE_WORLD_V1,
+    world: NOVACOMMERCE_WORLD_CURRENT,
     merchant: NOVACOMMERCE_V1,
     fx: SYNTHETIC_FX_V1,
     requestCount: 2_000,
@@ -46,14 +47,14 @@ export function credentialFor(pop: Population, payment: PaymentRequest): Synthet
 
 /** First payment whose credential/currency psp_a can serve (network/vault token, active, supported currency). */
 export function servablePayment(pop: Population, offset = 0, provider: ProviderId = "psp_a") {
-  const supported = new Set(["USD", "GBP", "EUR", "BRL"]);
+  const behavior = PROVIDER_BEHAVIOR_V1[provider];
   const list = pop.requests.filter((p) => {
     const c = credentialFor(pop, p);
     return (
       c.status === "active" &&
       c.compatible_providers.includes(provider) &&
-      supported.has(p.currency) &&
-      c.card_network !== "amex"
+      behavior.supported_currencies.includes(p.currency) &&
+      behavior.supported_networks.includes(c.card_network)
     );
   });
   const payment = list[offset];
