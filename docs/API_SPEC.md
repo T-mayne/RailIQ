@@ -3,10 +3,11 @@
 Contract: [openapi/openapi.yaml](openapi/openapi.yaml) (OpenAPI 3.1). Source:
 [spec](spec/MASTER_SPEC.md) §09, §14, §19, §21.
 
-**Implementation status: not yet implemented (planned M3).** M1 implements the internal
-provider adapter contract (`lib/processors/contract.ts`) that this API will sit on. The
-OpenAPI file is a design contract; once routes exist, a test will check that every
-implemented route matches it.
+**Implementation status (M3):** `POST /payments`, `GET /payments/{id}`,
+`GET /payments/{id}/attempts`, `POST /payments/{id}/capture` and `POST /payments/{id}/cancel` are
+implemented in `lib/api/payments-api.ts` and served by Next.js. Everything else below is design
+only. `tests/unit/openapi-conformance.test.ts` checks routes, status enum and error codes against
+the OpenAPI file. Semantics: ADR-018 to ADR-020.
 
 ## 1. Conventions
 
@@ -49,8 +50,14 @@ failure.
 | 429                     | Rate limited                                                                                                  |
 
 Payment `status` values: `routing`, `authorizing`, `requires_action`, `authorized`,
-`unknown` (verification in progress), `failed`, `capture_pending`, `captured`, `cancelled`,
-`partially_refunded`, `refunded`.
+`unknown` (verification in progress), `failed`, `capture_pending`, `captured`,
+`cancel_pending` (ADR-019), `cancelled`, `partially_refunded`, `refunded`.
+
+Idempotent replays return the original body with HTTP 200 and header `Idempotent-Replayed: true`.
+A reused key with a different body → 409 `idempotency_conflict`; while the original is still
+running → 409 `idempotency_in_progress` (retryable). Responses carry `X-Request-Id` (not a body
+field) and echo a valid `X-Correlation-Id`. Capture and cancel responses include
+`operation: {type, outcome, raw_code?}`; `202` means the provider outcome is unknown.
 
 ## 3. Endpoints (phase-gated)
 

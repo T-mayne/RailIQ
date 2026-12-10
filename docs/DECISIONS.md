@@ -150,3 +150,65 @@ verification is RailIQ's responsibility. The Stripe sandbox (M11) will use Strip
 verification instead.
 **Consequences.** M6 ingestion can be tested end-to-end against realistic adversarial delivery
 (duplicates, reordering, drops, tampering, stale timestamps).
+
+## ADR-016 Local database: Supabase CLI on Docker Desktop (2026-12-09, accepted — owner decision)
+
+**Context.** M3 needs PostgreSQL. ADR-003 deferred it because no Postgres or Docker existed.
+**Decision.** Use Docker Desktop with the Supabase CLI (pinned npm dev dependency
+`supabase@3.5.0`) to run a local Postgres 17 + Auth stack matching the target hosting.
+Migrations live in `supabase/migrations/`. The server refuses non-local database URLs in M3.
+**Consequences.** Docker Desktop must be installed by the owner (admin password + licence).
+Without a database, Postgres-backed tests are skipped and reported as skipped. CI uses a plain
+`postgres:17` service with the same migrations (creating the `anon`/`authenticated` roles first).
+On this machine Docker Desktop did not link its CLI into the PATH; the README documents the fix.
+Tests run against a separate `railiq_test` database, recreated from the migrations on every
+`npm run test:db`, and the fixture refuses the dev database. This was added after a test run wiped
+the seeded dev data during M3. Supersedes ADR-003 for
+persistence (in-memory stores remain for tests and simulations).
+
+## ADR-017 Postgres driver `postgres` (porsager) (2026-12-09, accepted)
+
+**Decision.** Use `postgres@4.3.0`: zero runtime dependencies, tagged-template parameters (no
+string-built SQL), and transactions via `sql.begin`. No ORM. bigint columns are converted to JS
+numbers only after a safe-integer check (amounts are ≤ 10^12).
+
+## ADR-018 Framework-agnostic API handler behind Next.js (2026-12-09, accepted)
+
+**Context.** Spec §19 names Next.js route handlers. Tests should not need a running server.
+**Decision.** `lib/api/payments-api.ts` exposes `createApiHandler(deps): (Request) => Response`
+using WHATWG Request/Response. One Next.js catch-all route (`app/api/v1/[...path]/route.ts`)
+delegates to it. `server/runtime.ts` (marked `server-only`) is the single composition root that
+wires lib/ to the simulated providers. lib/ may not import server/, app/, next or react
+(ESLint + boundary test). Next.js uses its own `tsconfig.next.json`. No Tailwind until the UI
+milestone (M7).
+**Consequences.** The same code is tested in Vitest and served by Next.js. The persistence port
+(`PaymentStore`) has memory and Postgres implementations that run the same test suite.
+
+## ADR-019 `cancel_pending` status (2026-12-09, accepted — deviation from API_SPEC status list)
+
+**Context.** Without an in-flight state, a cancel and a capture racing on one authorized payment
+could both reach the provider (void succeeds, then local capture state disagrees with provider).
+**Decision.** Add `cancel_pending` (authorized → cancel_pending → cancelled | authorized),
+mirroring `capture_pending`. Both are entered by compare-and-set, so only one operation can
+leave `authorized`. A `requires_action` payment cancels locally (no authorization exists).
+**Consequences.** API status enum gains one value (OpenAPI updated). Tested: capture/cancel race
+always ends with local state matching provider state.
+
+## ADR-020 M3 merchant API scope and semantics (2026-12-09, accepted)
+
+**Decision.**
+
+- Routing is the merchant's static preference (A → B → C) over router-visible account
+  capabilities (`lib/config/processor-accounts.ts`), with **no failover**: one attempt per
+  payment. Exclusions and versions are recorded as routing evidence.
+- Manual capture only, full amount only (partial capture and automatic capture are V2).
+- Idempotency: (merchant, environment, operation type, key) unique; request hash over canonical
+  JSON of path + body. Replays return the stored body with HTTP 200 and
+  `Idempotent-Replayed: true`; a different payload → 409 `idempotency_conflict`; an unfinished
+  original → 409 `idempotency_in_progress` (retryable).
+- `GET /payments/{id}` performs lazy verification of `unknown`, `capture_pending` and
+  `cancel_pending` using an authoritative provider status lookup. Only definitive statuses
+  change state.
+- If the server crashes mid-operation, the operation stays `in_progress`; the recovery job that
+  resumes or reconciles it is M6 (known limitation).
+- Test API keys: `rk_test_` + 32 random bytes, stored as SHA-256 only; live-looking keys rejected.

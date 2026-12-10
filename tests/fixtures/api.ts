@@ -1,0 +1,229 @@
+import { randomUUID } from "node:crypto";
+import postgres from "postgres";
+import { createApiHandler } from "../../lib/api/payments-api.ts";
+import { generateTestApiKey } from "../../lib/api/keys.ts";
+import { VirtualClock } from "../../lib/clock.ts";
+import { NOVACOMMERCE_V1, SYNTHETIC_FX_V1 } from "../../lib/config/merchant.ts";
+import {
+  PROCESSOR_ACCOUNTS_V1,
+  PROCESSOR_ACCOUNTS_VERSION,
+} from "../../lib/config/processor-accounts.ts";
+import type { ProviderId, SyntheticCredential } from "../../lib/payments/types.ts";
+import { MemoryPaymentStore } from "../../lib/store/memory.ts";
+import { PostgresPaymentStore } from "../../lib/store/postgres.ts";
+import type { CredentialRow, PaymentStore, Scope } from "../../lib/store/types.ts";
+import { HiddenWorld } from "../../simulator/hidden/world.ts";
+import { SimulatedProcessor } from "../../simulator/processor-behaviors/simulated-processor.ts";
+import type { Injection, Scenario } from "../../simulator/scenarios/scenario.ts";
+import { smallPopulation } from "./world.ts";
+
+export const NOVA: Scope = { merchant_id: "merchant_nova", environment: "simulation" };
+export const OTHER: Scope = { merchant_id: "merchant_other", environment: "simulation" };
+export const BASE = "http://localhost/api/v1";
+
+export type StoreKind = "memory" | "postgres";
+export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
+// Tests truncate tables: refuse to point them at the dev database (`postgres`).
+if (TEST_DATABASE_URL && new URL(TEST_DATABASE_URL).pathname === "/postgres" && !process.env.CI) {
+  throw new Error("TEST_DATABASE_URL must be an isolated test database (use `npm run test:db`)");
+}
+
+export function toCredentialRow(c: SyntheticCredential): CredentialRow {
+  return {
+    credential_id: c.credential_id,
+    customer_id: c.customer_id,
+    issuer_country: c.issuer_country,
+    card_network: c.card_network,
+    funding_type: c.funding_type,
+    token_type: c.token_type,
+    token_provider: c.token_provider,
+    status: c.status,
+    compatible_providers: c.compatible_providers,
+    supports_authentication: c.supports_authentication,
+  };
+}
+
+/** Wipe and seed the Postgres test database (tables from supabase/migrations). */
+async function seedPostgres(
+  url: string,
+  creds: SyntheticCredential[],
+  otherCred: SyntheticCredential,
+  keys: { nova: { hash: string; prefix: string }; other: { hash: string; prefix: string } },
+) {
+  const sql = postgres(url, { max: 1, onnotice: () => {} });
+  try {
+    await sql`truncate merchants, api_keys, customers, credentials, payments, payment_attempts,
+      payment_events, captures, operations, audit_logs restart identity cascade`;
+    for (const m of [NOVA, OTHER]) {
+      await sql`insert into merchants (merchant_id, name, margin_bps, config_version)
+        values (${m.merchant_id}, ${m.merchant_id}, 3000, 'test')`;
+    }
+    await sql`insert into api_keys (key_id, merchant_id, environment, hashed_key, prefix) values
+      ('key_nova', ${NOVA.merchant_id}, 'simulation', ${keys.nova.hash}, ${keys.nova.prefix}),
+      ('key_other', ${OTHER.merchant_id}, 'simulation', ${keys.other.hash}, ${keys.other.prefix})`;
+    const rows: Array<[Scope, SyntheticCredential]> = [
+      ...creds.map((c) => [NOVA, c] as [Scope, SyntheticCredential]),
+      [OTHER, otherCred],
+    ];
+    const customers = new Map<string, [Scope, SyntheticCredential]>();
+    for (const r of rows) customers.set(`${r[0].merchant_id}:${r[1].customer_id}`, r);
+    await sql`insert into customers ${sql(
+      [...customers.values()].map(([s, c]) => ({
+        customer_id: s === OTHER ? `${c.customer_id}_other` : c.customer_id,
+        merchant_id: s.merchant_id,
+        environment: s.environment,
+        home_country: c.issuer_country,
+      })),
+    )}`;
+    await sql`insert into credentials ${sql(
+      rows.map(([s, c]) => ({
+        ...toCredentialRow(c),
+        credential_id: s === OTHER ? `${c.credential_id}_other` : c.credential_id,
+        customer_id: s === OTHER ? `${c.customer_id}_other` : c.customer_id,
+        merchant_id: s.merchant_id,
+        environment: s.environment,
+      })),
+    )}`;
+  } finally {
+    await sql.end();
+  }
+}
+
+export interface Harness {
+  handler: (req: Request) => Promise<Response>;
+  store: PaymentStore;
+  clock: VirtualClock;
+  key: string;
+  otherKey: string;
+  credentials: SyntheticCredential[];
+  otherCredentialId: string;
+  scenario: Scenario;
+  processors: Record<ProviderId, SimulatedProcessor>;
+  /** Make the next created payment use this id (so injections can target it). */
+  nextPaymentId(id: string): void;
+  inject(paymentId: string, provider: ProviderId | "*", injection: Injection): void;
+  close(): Promise<void>;
+}
+
+export async function makeHarness(kind: StoreKind, credentialCount = 300): Promise<Harness> {
+  const pop = smallPopulation();
+  const credentials = pop.credentials.slice(0, credentialCount);
+  const otherCred = pop.credentials[credentialCount]!;
+  const nova = generateTestApiKey();
+  const other = generateTestApiKey();
+
+  let store: PaymentStore;
+  let close = async () => {};
+  if (kind === "memory") {
+    const mem = new MemoryPaymentStore();
+    mem.addApiKey(nova.hash, { ...NOVA, key_id: "key_nova", prefix: nova.prefix });
+    mem.addApiKey(other.hash, { ...OTHER, key_id: "key_other", prefix: other.prefix });
+    for (const c of credentials) mem.addCredential(NOVA, toCredentialRow(c));
+    mem.addCredential(OTHER, {
+      ...toCredentialRow(otherCred),
+      credential_id: `${otherCred.credential_id}_other`,
+    });
+    store = mem;
+  } else {
+    if (!TEST_DATABASE_URL) throw new Error("TEST_DATABASE_URL not set");
+    await seedPostgres(TEST_DATABASE_URL, credentials, otherCred, { nova, other });
+    const pg = PostgresPaymentStore.connect(TEST_DATABASE_URL, { max: 5 });
+    store = pg;
+    close = () => pg.close();
+  }
+
+  const clock = new VirtualClock("2026-11-05T10:00:00.000Z");
+  const scenario: Scenario = {
+    scenario_id: "api-test",
+    version: "api-test.v1",
+    seed: 42,
+    injections: {},
+  };
+  const world = new HiddenWorld(scenario, SYNTHETIC_FX_V1, pop.credentials);
+  const processors = {
+    psp_a: new SimulatedProcessor({ providerId: "psp_a", world, clock }),
+    psp_b: new SimulatedProcessor({ providerId: "psp_b", world, clock }),
+    psp_c: new SimulatedProcessor({ providerId: "psp_c", world, clock }),
+  };
+  const queued: string[] = [];
+  let counter = 0;
+  const handler = createApiHandler({
+    store,
+    processors,
+    accounts: PROCESSOR_ACCOUNTS_V1,
+    accountsVersion: PROCESSOR_ACCOUNTS_VERSION,
+    preferenceFor: () => NOVACOMMERCE_V1.processor_preference,
+    clock,
+    newId: (prefix) =>
+      prefix === "pay" && queued.length
+        ? queued.shift()!
+        : `${prefix}_t${(++counter).toString(36)}${randomUUID().slice(0, 8)}`,
+  });
+
+  return {
+    handler,
+    store,
+    clock,
+    key: nova.key,
+    otherKey: other.key,
+    credentials,
+    otherCredentialId: `${otherCred.credential_id}_other`,
+    scenario,
+    processors,
+    nextPaymentId: (id) => queued.push(id),
+    inject: (paymentId, provider, injection) => {
+      scenario.injections![paymentId] = {
+        ...(scenario.injections![paymentId] ?? {}),
+        [provider]: injection,
+      };
+    },
+    close,
+  };
+}
+
+/** Credential that the static route sends to `provider` first (and only `provider` if strict). */
+export function credentialRoutedTo(h: Harness, provider: ProviderId, currency = "USD") {
+  const order: ProviderId[] = ["psp_a", "psp_b", "psp_c"];
+  return h.credentials.find((c) => {
+    if (c.status !== "active") return false;
+    const ok = (p: ProviderId) =>
+      PROCESSOR_ACCOUNTS_V1[p].currencies.includes(currency as never) &&
+      PROCESSOR_ACCOUNTS_V1[p].networks.includes(c.card_network) &&
+      c.compatible_providers.includes(p) &&
+      (c.token_type !== "psp_token" || c.token_provider === p);
+    return order.find(ok) === provider;
+  });
+}
+
+export function post(
+  path: string,
+  key: string | null,
+  body: unknown,
+  idem?: string,
+  extra: Record<string, string> = {},
+) {
+  return new Request(`${BASE}${path}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(key ? { authorization: `Bearer ${key}` } : {}),
+      ...(idem ? { "idempotency-key": idem } : {}),
+      ...extra,
+    },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+export function get(path: string, key: string | null) {
+  return new Request(`${BASE}${path}`, {
+    headers: key ? { authorization: `Bearer ${key}` } : {},
+  });
+}
+
+declare global {
+  // Test-only convenience: response bodies are asserted structurally, so treat them as any.
+  interface Response {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    json(): Promise<any>;
+  }
+}

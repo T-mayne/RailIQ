@@ -15,12 +15,13 @@ with evidence.
 
 ## Status
 
-| Milestone | Scope                                                                         | Status                         |
-| --------- | ----------------------------------------------------------------------------- | ------------------------------ |
-| **M1**    | Docs, project setup, synthetic world, generator, adapter contract, PSP A      | **Complete — awaiting review** |
-| M2        | PSP B and C, event delivery, scenario library, simulator QA                   | Next                           |
-| M3–M8     | API, persistence, eligibility, pricing, routing, health, UI, experiments (V1) | Planned                        |
-| M9–M14    | ML, adaptation, Stripe sandbox, reconciliation, Copilot, deploy (V2)          | Planned                        |
+| Milestone | Scope                                                                    | Status                         |
+| --------- | ------------------------------------------------------------------------ | ------------------------------ |
+| **M1**    | Docs, project setup, synthetic world, generator, adapter contract, PSP A | Complete (committed)           |
+| M2        | PSP B and C, event delivery, scenario library, simulator QA              | **Complete — awaiting review** |
+| M3        | Next.js, Postgres migrations, state machine, payments API, idempotency   | In progress (needs Docker)     |
+| M4–M8     | Eligibility, pricing, routing, health, UI, experiments (V1)              | Planned                        |
+| M9–M14    | ML, adaptation, Stripe sandbox, reconciliation, Copilot, deploy (V2)     | Planned                        |
 
 See [docs/BUILD_ROADMAP.md](docs/BUILD_ROADMAP.md) and
 [docs/REQUIREMENTS_TRACEABILITY.md](docs/REQUIREMENTS_TRACEABILITY.md).
@@ -46,18 +47,43 @@ npm run demo
 npm run generate
 ```
 
-| Script                                            | What it does                                                                                                      |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `npm run verify`                                  | Prettier check, ESLint, TypeScript type-check, Vitest, production `tsc` build                                     |
-| `npm test`                                        | Unit + integration tests (Vitest)                                                                                 |
-| `npm run demo`                                    | Phase 1 demo: normal auth, shared decline, technical failure, lost response, natural batch (`-- --json` for JSON) |
-| `npm run generate`                                | Seeded 100,000-request NovaCommerce dataset → `data/generated/…/` (CSV + metadata)                                |
-| `npm run generate -- --seed 7 --count 10000`      | Different seed / size                                                                                             |
-| `npm run reset`                                   | Delete generated synthetic datasets                                                                               |
-| `npm run lint` / `typecheck` / `build` / `format` | Individual checks                                                                                                 |
+| Script                                            | What it does                                                                                                                                          |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run verify`                                  | Prettier check, ESLint, TypeScript type-check, Vitest, production `tsc` build                                                                         |
+| `npm test`                                        | Unit + integration tests (Vitest)                                                                                                                     |
+| `npm run demo`                                    | Phase 1 demo: normal auth, shared decline, technical failure, lost response, natural batch (`-- --json` for JSON)                                     |
+| `npm run generate`                                | Seeded 100,000-request NovaCommerce dataset → `data/generated/…/` (CSV + metadata)                                                                    |
+| `npm run generate -- --seed 7 --count 10000`      | Different seed / size                                                                                                                                 |
+| `npm run qa:simulator`                            | Evaluator-only simulator QA: 100k × 3 providers, calibration by segment, every library scenario, webhook delivery → `docs/reports/SIMULATOR_QA_M2.md` |
+| `npm run generate -- --world v1`                  | Reproduce the M1 (UTC-profile) dataset; default is world v2 (issuer-local time)                                                                       |
+| `npm run reset`                                   | Delete generated synthetic datasets                                                                                                                   |
+| `npm run lint` / `typecheck` / `build` / `format` | Individual checks                                                                                                                                     |
 
 There is no database to seed yet: Milestone 1 keeps runtime state in memory by design
-(see [DECISIONS.md](docs/DECISIONS.md) ADR-003). PostgreSQL migrations arrive in M3.
+(see [DECISIONS.md](docs/DECISIONS.md) ADR-003). From M3 the API persists to a local Supabase
+Postgres (ADR-016).
+
+## Local database and API (M3)
+
+Requires [Docker Desktop](https://www.docker.com/products/docker-desktop/) running. If `docker` is
+not found, add Docker's CLI to your PATH (e.g. in `~/.zshrc`):
+`export PATH="$PATH:/Applications/Docker.app/Contents/Resources/bin"`.
+
+```bash
+npm run db:start   # local Supabase (Postgres on 127.0.0.1:54322)
+npm run db:reset   # apply supabase/migrations
+npm run db:seed    # synthetic merchant + 45,944 credentials; writes DATABASE_URL and a test key to .env.local
+npm run test:db    # full suite on an isolated railiq_test database (never touches dev data)
+npm run dev        # http://localhost:3000, API under /api/v1
+npm run smoke      # (second terminal) end-to-end calls against the running server
+```
+
+```bash
+curl -s -X POST http://localhost:3000/api/v1/payments \
+  -H "Authorization: Bearer $RAILIQ_TEST_API_KEY" -H "Idempotency-Key: order_1" \
+  -H "Content-Type: application/json" \
+  -d '{"order_id":"order_1","amount_minor":10000,"currency":"USD","credential_id":"<cred_ from the seed>"}'
+```
 
 ## Repository layout
 
@@ -67,13 +93,15 @@ lib/          RailIQ orchestration code (router-visible only)
   random/       seeded, order-independent randomness
   payments/     canonical types (Zod), RailIQ-side attempt recorder
   processors/   PaymentProcessor adapter contract
+  events/       webhook signature verification
   config/       versioned merchant config, synthetic FX snapshot
 simulator/    synthetic world — never imported by lib/
   config/       world/traffic assumptions (versioned)
   generators/   customer, credential and payment-request generator + validation/export
   hidden/       hidden approval model and latent issuer conditions (evaluator-only)
   processor-behaviors/  independent simulated processor implementation
-  scenarios/    scenario + fault-injection definitions
+  scenarios/    scenario windows, named library, fault injections
+  events/       signed, delayed, duplicated webhook delivery
 scripts/      demo, dataset generation, reset
 tests/        unit, integration (adapter contract suite), fixtures
 docs/         PRD, architecture, specs, ADRs, OpenAPI, traceability, full master spec
@@ -87,4 +115,4 @@ docs/         PRD, architecture, specs, ADRs, OpenAPI, traceability, full master
 - [Simulation spec](docs/SIMULATION_SPEC.md) · [Routing engine](docs/ROUTING_ENGINE.md)
 - [Experiment methodology](docs/EXPERIMENT_METHODOLOGY.md) · [Security](docs/SECURITY.md) · [Test plan](docs/TEST_PLAN.md)
 - [Build roadmap](docs/BUILD_ROADMAP.md) · [Decisions (ADRs)](docs/DECISIONS.md) · [Traceability](docs/REQUIREMENTS_TRACEABILITY.md)
-- [Milestone 1 report](docs/reports/M1_COMPLETION_REPORT.md)
+- [Milestone 1 report](docs/reports/M1_COMPLETION_REPORT.md) · [Milestone 2 report](docs/reports/M2_COMPLETION_REPORT.md) · [Simulator QA](docs/reports/SIMULATOR_QA_M2.md)

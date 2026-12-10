@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: RailIQ Merchant API (simulation)
-  version: 0.1.0-design
-  summary: Design contract for the RailIQ unified payment API. NOT YET IMPLEMENTED (planned M3).
+  version: 0.2.0
+  summary: RailIQ unified payment API. The /payments endpoints are implemented (M3); all other paths are design-only.
   description: |
     Non-production research prototype. Synthetic data and simulated processors only.
     All amounts are integer minor units. A 2xx response is not proof of authorization;
@@ -64,6 +64,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Payment" }
+        "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
   /payments/{payment_id}/attempts:
     get:
@@ -78,9 +79,17 @@ paths:
               schema:
                 type: object
                 properties:
+                  object: { type: string, const: list }
+                  payment_id: { type: string }
                   data:
                     type: array
                     items: { $ref: "#/components/schemas/Attempt" }
+                  routing:
+                    type: array
+                    description: Routing evidence (route_selected / no_eligible_route events with exclusions and versions)
+                    items: { type: object }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /payments/{payment_id}/capture:
     post:
       tags: [Payments]
@@ -99,11 +108,20 @@ paths:
                   { type: integer, minimum: 1, description: Defaults to full authorized amount }
       responses:
         "200":
-          description: Capture result
+          description: Capture result (read `status` and `operation.outcome`)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Payment" }
+        "202":
+          description: Capture outcome unknown; payment stays capture_pending until verified
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /payments/{payment_id}/cancel:
     post:
       tags: [Payments]
@@ -113,10 +131,18 @@ paths:
         - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
-          description: Cancel result
+          description: Cancel result (read `status` and `operation.outcome`)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Payment" }
+        "202":
+          description: Void outcome unknown; payment stays cancel_pending until verified
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
   /payments/{payment_id}/refunds:
     post:
@@ -218,7 +244,7 @@ components:
       name: payment_id
       in: path
       required: true
-      schema: { type: string, pattern: "^pay_[0-9a-z_]+$" }
+      schema: { type: string, pattern: "^pay_[A-Za-z0-9_]+$" }
   responses:
     Error:
       description: Structured error
@@ -228,25 +254,29 @@ components:
   schemas:
     Currency:
       type: string
-      enum: [USD, GBP, EUR, BRL, INR, GHS]
+      description: JPY and KWD exist to prove exponent handling; no processor account accepts them, so they return no_eligible_route.
+      enum: [USD, GBP, EUR, BRL, INR, GHS, JPY, KWD]
     CreatePaymentRequest:
       type: object
       required: [order_id, amount_minor, currency, credential_id]
       additionalProperties: false
       properties:
-        order_id: { type: string, maxLength: 128 }
+        order_id: { type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9_.:-]+$" }
         amount_minor: { type: integer, minimum: 1, maximum: 1000000000000 }
         currency: { $ref: "#/components/schemas/Currency" }
-        credential_id: { type: string, pattern: "^cred_[0-9a-z_]+$" }
-        capture_method: { type: string, enum: [manual, automatic], default: manual }
+        credential_id: { type: string, pattern: "^cred_[A-Za-z0-9_]+$" }
+        capture_method:
+          { type: string, enum: [manual], default: manual, description: automatic capture is V2 }
         metadata:
           type: object
-          additionalProperties: { type: string, maxLength: 256 }
+          description: String values only; card-number-like values are rejected (422 sensitive_data_rejected)
+          additionalProperties: { type: string, maxLength: 500 }
     Payment:
       type: object
-      required: [id, status, amount_minor, currency, attempt_count, environment]
+      required: [id, object, status, amount_minor, currency, amount_captured_minor, environment]
       properties:
         id: { type: string }
+        object: { type: string, const: payment }
         order_id: { type: string }
         status:
           type: string
@@ -260,20 +290,136 @@ components:
               failed,
               capture_pending,
               captured,
+              cancel_pending,
               cancelled,
               partially_refunded,
               refunded,
             ]
         amount_minor: { type: integer }
         currency: { $ref: "#/components/schemas/Currency" }
+        amount_captured_minor: { type: integer }
+        capture_method: { type: string, enum: [manual] }
+        credential_id: { type: string }
         processor: { type: [string, "null"] }
-        attempt_count: { type: integer }
+        active_attempt_id: { type: [string, "null"] }
+        failure_reason: { type: [string, "null"] }
+        policy_version: { type: string }
         next_action:
-          type: [object, "null"]
+          type: object
+          description: Present on create when status is requires_action
           properties:
-            type: { type: string, enum: [authenticate, await_verification] }
+            type: { type: string, enum: [authenticate] }
+            authentication_id: { type: string }
+        operation:
+          type: object
+          description: Present on capture/cancel responses
+          properties:
+            type: { type: string, enum: [capture, cancel] }
+            outcome: { type: string, enum: [succeeded, failed, unknown] }
+            raw_code: { type: string }
         environment: { type: string, enum: [simulation, sandbox] }
-        request_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Attempt:
+      type: object
+      properties:
+        id: { type: string }
+        object: { type: string, const: payment_attempt }
+        attempt_index: { type: integer }
+        processor: { type: string }
+        status:
+          type: string
+          enum:
+            [
+              intent_recorded,
+              authorized,
+              requires_action,
+              confirmed_failure,
+              rejected_not_executed,
+              unknown,
+            ]
+        provider_reference: { type: [string, "null"] }
+        raw_code: { type: [string, "null"] }
+        normalized_reason: { type: [string, "null"] }
+        failure_class:
+          { type: [string, "null"], enum: [issuer_decline, technical, capability, null] }
+        latency_ms: { type: [integer, "null"] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Error:
+      description: Structured error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Currency:
+      type: string
+      description: JPY and KWD exist to prove exponent handling; no processor account accepts them, so they return no_eligible_route.
+      enum: [USD, GBP, EUR, BRL, INR, GHS, JPY, KWD]
+    CreatePaymentRequest:
+      type: object
+      required: [order_id, amount_minor, currency, credential_id]
+      additionalProperties: false
+      properties:
+        order_id: { type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9_.:-]+$" }
+        amount_minor: { type: integer, minimum: 1, maximum: 1000000000000 }
+        currency: { $ref: "#/components/schemas/Currency" }
+        credential_id: { type: string, pattern: "^cred_[A-Za-z0-9_]+$" }
+        capture_method:
+          { type: string, enum: [manual], default: manual, description: automatic capture is V2 }
+        metadata:
+          type: object
+          description: String values only; card-number-like values are rejected (422 sensitive_data_rejected)
+          additionalProperties: { type: string, maxLength: 500 }
+    Payment:
+      type: object
+      required: [id, object, status, amount_minor, currency, amount_captured_minor, environment]
+      properties:
+        id: { type: string }
+        object: { type: string, const: payment }
+        order_id: { type: string }
+        status:
+          type: string
+          enum:
+            [
+              routing,
+              authorizing,
+              requires_action,
+              authorized,
+              unknown,
+              failed,
+              capture_pending,
+              captured,
+              cancel_pending,
+              cancelled,
+              partially_refunded,
+              refunded,
+            ]
+        amount_minor: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+        amount_captured_minor: { type: integer }
+        capture_method: { type: string, enum: [manual] }
+        credential_id: { type: string }
+        processor: { type: [string, "null"] }
+        active_attempt_id: { type: [string, "null"] }
+        failure_reason: { type: [string, "null"] }
+        policy_version: { type: string }
+        next_action:
+          type: object
+          description: Present on create when status is requires_action
+          properties:
+            type: { type: string, enum: [authenticate] }
+            authentication_id: { type: string }
+        operation:
+          type: object
+          description: Present on capture/cancel responses
+          properties:
+            type: { type: string, enum: [capture, cancel] }
+            outcome: { type: string, enum: [succeeded, failed, unknown] }
+            raw_code: { type: string }
+        environment: { type: string, enum: [simulation, sandbox] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     Attempt:
       type: object
       properties:
@@ -301,16 +447,28 @@ components:
               enum:
                 [
                   validation_error,
-                  unauthorized,
-                  forbidden,
-                  not_found,
+                  invalid_json,
+                  payload_too_large,
+                  unauthenticated,
+                  live_key_rejected,
+                  idempotency_key_required,
                   idempotency_conflict,
-                  invalid_state_transition,
+                  idempotency_in_progress,
+                  duplicate_order,
+                  credential_not_found,
+                  sensitive_data_rejected,
+                  payment_not_found,
+                  route_not_found,
+                  method_not_allowed,
+                  invalid_state,
+                  partial_capture_not_supported,
                   no_eligible_route,
+                  database_not_configured,
                   rate_limited,
                   internal_error,
                 ]
             message: { type: string }
             request_id: { type: string }
             retryable: { type: boolean }
-            payment_id: { type: [string, "null"] }
+            payment_id: { type: string }
+            details: { description: Validation issues, routing exclusions, or related data }

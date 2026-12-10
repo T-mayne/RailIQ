@@ -69,12 +69,32 @@ captured | voided | refunded | partially_refunded`), `raw_code`, `amount_authori
 `amount_captured_minor`, `amount_refunded_minor`, `authentication_id`, `authentication_state`,
 `created_at`, `updated_at`, `visible_at`.
 
+### ProviderEvent (simulator outbox → webhook delivery)
+
+`event_id`, `provider_id`, `type` (`authorization.succeeded | authorization.failed |
+payment.requires_action | capture.succeeded | refund.succeeded | authorization.voided`),
+`provider_reference`, `provider_operation_key`, `merchant_reference`, `status` (provider status
+right after the change), `raw_code`, `amount_authorized_minor`, `amount_captured_minor`,
+`amount_refunded_minor`, `currency`, `sequence` (monotonic per provider_reference), `created_at`.
+Delivered as `DeliveryEnvelope` {`delivery_id`, `event_id`, `attempt` (1 = first, 2+ =
+duplicate), `deliver_at`, headers incl. `x-railiq-sim-signature`, `raw_body`}.
+
 ### Dataset export (`npm run generate`)
 
 `payments.csv` (PaymentRequest columns), `credentials.csv`, `customers.csv`, `metadata.json`
 (generator version, seed, config versions + hash, FX snapshot, CSV SHA-256, measured stats).
 
-## 2. Planned PostgreSQL schema (M3+)
+## 2. PostgreSQL schema
+
+**Implemented in M3** (`supabase/migrations/20261209000001_core_payments.sql`): `merchants`,
+`api_keys`, `customers`, `credentials`, `payments` (adds `cancel_pending`, `failure_reason`,
+`amount_captured_minor`, `policy_version`), `payment_attempts`, `payment_events` (append-only via
+trigger), `captures` (Σ ≤ authorized via constraint trigger), `operations`, `audit_logs`
+(append-only). Row-level security is enabled on every table with no public policies. Enforced in
+the database: one authorized attempt per payment (partial unique index), unique provider operation
+key, unique (merchant, environment, order_id), unique idempotency key per operation type, amount
+bounds, and captured amount only in captured/refund states. The rest of the table below is the
+plan for later milestones.
 
 | Table                                              | Key fields                                                                                                                                                                                                                                   | Constraints / indexes                                                                                                                             |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |

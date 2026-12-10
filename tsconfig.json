@@ -19,5 +19,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["lib", "simulator", "scripts", "tests", "vitest.config.ts"]
+  "include": ["lib", "simulator", "scripts", "server", "tests", "vitest.config.ts"]
 }

@@ -5,3 +5,6 @@ package-lock.json
 docs/spec
 docs/reports/SIMULATOR_QA_*.md
 docs/reports/*.json
+.next
+next-env.d.ts
+supabase/.temp
