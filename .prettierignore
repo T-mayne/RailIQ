@@ -10,3 +10,4 @@ next-env.d.ts
 supabase/.temp
 docs/reports/ESTIMATOR_QA_*.md
 docs/reports/OUTAGE_DEMO_*.md
+docs/reports/experiments

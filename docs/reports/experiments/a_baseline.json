@@ -1,0 +1,1811 @@
+{
+  "experiment_id": "exp_a_baseline_eef38d07360d",
+  "definition": {
+    "experiment_key": "a_baseline",
+    "version": "experiment.v1",
+    "title": "A. Baseline strategy comparison",
+    "question": "Under normal conditions, how do the five routing strategies compare on authorization, fees and contribution, with the same retry policy and breakers?",
+    "scenario_id": "normal",
+    "pricing_book": "v1",
+    "population": {
+      "size": 100000,
+      "start": "2026-11-02T00:00:00.000Z",
+      "days": 7
+    },
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "arms": [
+      {
+        "arm_id": "static_failover",
+        "label": "Static primary + basic failover",
+        "strategy": "static_failover",
+        "retry_budget": 1,
+        "breaker": true,
+        "estimator": "smoothed",
+        "naive_resubmit": false
+      },
+      {
+        "arm_id": "round_robin",
+        "label": "Round robin",
+        "strategy": "round_robin",
+        "retry_budget": 1,
+        "breaker": true,
+        "estimator": "smoothed",
+        "naive_resubmit": false
+      },
+      {
+        "arm_id": "least_cost",
+        "label": "Least cost",
+        "strategy": "least_cost",
+        "retry_budget": 1,
+        "breaker": true,
+        "estimator": "smoothed",
+        "naive_resubmit": false
+      },
+      {
+        "arm_id": "highest_approval",
+        "label": "Highest predicted approval",
+        "strategy": "highest_approval",
+        "retry_budget": 1,
+        "breaker": true,
+        "estimator": "smoothed",
+        "naive_resubmit": false
+      },
+      {
+        "arm_id": "expected_contribution",
+        "label": "Expected contribution",
+        "strategy": "expected_contribution",
+        "retry_budget": 1,
+        "breaker": true,
+        "estimator": "smoothed",
+        "naive_resubmit": false
+      },
+      {
+        "arm_id": "static_no_failover",
+        "label": "Static primary, no failover (reported separately)",
+        "strategy": "static_primary",
+        "retry_budget": 0,
+        "breaker": true,
+        "estimator": "smoothed",
+        "naive_resubmit": false
+      }
+    ],
+    "baseline_arm": "static_failover",
+    "margin_bps": 3000,
+    "capture_share": 0.9,
+    "authentication_completion": 0.8,
+    "caveats": [
+      "The approval estimator was trained on October bootstrap data from the same synthetic world, so predicted-approval strategies have an informational advantage that a real deployment would have to earn.",
+      "Processor approval differences and fees are invented magnitudes; a ranking here says nothing about real processors.",
+      "Contribution uses a 30% margin on captured volume; with a different margin the ranking between least cost and approval-seeking strategies can change."
+    ]
+  },
+  "definition_sha256": "eef38d07360dde873b432a8f44a04d13bf11770891f871f8dd3e0b6f3dc6a076",
+  "manifest": {
+    "runner": "experiment-core.v1",
+    "software": {
+      "commit": "c651eeeb03e5",
+      "dirty": true,
+      "source_sha256": "8b4aea1e8452d233a04b99a8710a29102cfbe31782bc0dd9baf86cfac34ffda8"
+    },
+    "model": "hbb_04e94248072a",
+    "model_data_sha256": "d88080518464636e089acccb046c5e1f34a9d985a4e1dc411e2dcc5b538485f3",
+    "latency_model": "lat_55b7a8c4d8cb",
+    "scenario": "scenario.normal.v1",
+    "pricing_book": "novacommerce.pricing.v1",
+    "registry": "novacommerce.capabilities.v1",
+    "breaker": "breaker.v1",
+    "fx": "fx_synthetic_2026_11_v1",
+    "world": "novacommerce.world.v2",
+    "populations": {
+      "1": "0482041aa2caa32f5d60cb08b870fa3f4ccac6ac2476981bfa7a775e798b2c86",
+      "2": "f077623fabf21c4cfc25f1bd350d67725d6290da4f3b804843fc573e53f6c5c1",
+      "3": "695e1fcac08058dc002ed32f0a9a7179ccaec51e00fec3391f6c06a6e296b2a3"
+    },
+    "method": {
+      "comparison": "Paired by seed: each arm runs the same population and hidden outcomes; difference = arm − baseline per seed; mean with a two-sided 95% Student-t interval over seeds (none with one seed).",
+      "common_random_numbers": "Arms reuse the population's payment ids; every hidden draw is keyed by (seed, payment id[, processor]) (ADR-041).",
+      "contribution": "Contribution = captured volume × margin − all estimated attempt fees (successful and failed), USD at the synthetic FX snapshot; per 1,000 population requests.",
+      "naive_resubmission": "Simulated-only: a failed or unknown payment is resubmitted once as a new payment that shares the original's issuer condition; route outcome, technical errors and latency are fresh draws.",
+      "evaluator_only": "True duplicates are counted from simulated processor state (approved authorizations per request) after the arm finishes; the router never sees them.",
+      "limits": "Synthetic world with invented magnitudes; intervals cover seed-to-seed variation of that world only, not real-world uncertainty."
+    },
+    "started_at": "2026-12-10T16:14:08.949Z",
+    "finished_at": "2026-12-10T16:25:45.757Z"
+  },
+  "arms": [
+    {
+      "arm_id": "static_failover",
+      "label": "Static primary + basic failover",
+      "per_seed": [
+        {
+          "seed": 1,
+          "population_sha256": "0482041aa2caa32f5d60cb08b870fa3f4ccac6ac2476981bfa7a775e798b2c86",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95768,
+            "first_attempt_auth_rate": 0.923308616668584,
+            "eventual_auth_rate": 0.9247832498405095,
+            "request_auth_rate": 0.88425,
+            "captured_volume": 809447759,
+            "estimated_fees": 40635198,
+            "contribution": 202199130,
+            "contribution_per_1000_requests": 2021991.3,
+            "effective_fee_rate": 0.05020113719284508,
+            "technical_error_rate": 0.002203241166151533,
+            "unknown_outcome_rate": 0.0021335118232113535,
+            "retry_recovery_rate": 0.9337748344370861,
+            "pending_payments": 793,
+            "latency_p50_ms": 245,
+            "latency_p95_ms": 417,
+            "traffic_share": {
+              "psp_a": 0.8812129312505221,
+              "psp_b": 0.0929851307326038,
+              "psp_c": 0.025801938016874113
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95413,
+            "202": 204,
+            "422": 4383
+          },
+          "wall_ms": 40709
+        },
+        {
+          "seed": 2,
+          "population_sha256": "f077623fabf21c4cfc25f1bd350d67725d6290da4f3b804843fc573e53f6c5c1",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95856,
+            "first_attempt_auth_rate": 0.9186588372967777,
+            "eventual_auth_rate": 0.9201007230325574,
+            "request_auth_rate": 0.88061,
+            "captured_volume": 798932267,
+            "estimated_fees": 40565727,
+            "contribution": 199113953,
+            "contribution_per_1000_requests": 1991139.53,
+            "effective_fee_rate": 0.05077492633051958,
+            "technical_error_rate": 0.00207603071273577,
+            "unknown_outcome_rate": 0.0022464161825552723,
+            "retry_recovery_rate": 0.9324324324324325,
+            "pending_payments": 803,
+            "latency_p50_ms": 244,
+            "latency_p95_ms": 416,
+            "traffic_share": {
+              "psp_a": 0.8822713236521449,
+              "psp_b": 0.09137664830579202,
+              "psp_c": 0.026352028042063096
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95493,
+            "202": 215,
+            "422": 4292
+          },
+          "wall_ms": 35801
+        },
+        {
+          "seed": 3,
+          "population_sha256": "695e1fcac08058dc002ed32f0a9a7179ccaec51e00fec3391f6c06a6e296b2a3",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95790,
+            "first_attempt_auth_rate": 0.9219199431004006,
+            "eventual_auth_rate": 0.923677136611336,
+            "request_auth_rate": 0.8831,
+            "captured_volume": 808579409,
+            "estimated_fees": 40761356,
+            "contribution": 201812467,
+            "contribution_per_1000_requests": 2018124.67,
+            "effective_fee_rate": 0.050411073478127615,
+            "technical_error_rate": 0.0023697671990813235,
+            "unknown_outcome_rate": 0.0020918970368278473,
+            "retry_recovery_rate": 0.9180327868852459,
+            "pending_payments": 822,
+            "latency_p50_ms": 245,
+            "latency_p95_ms": 415,
+            "traffic_share": {
+              "psp_a": 0.8806451612903226,
+              "psp_b": 0.09377805616452657,
+              "psp_c": 0.02557678254515085
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95407,
+            "202": 200,
+            "422": 4393
+          },
+          "wall_ms": 36595
+        }
+      ]
+    },
+    {
+      "arm_id": "round_robin",
+      "label": "Round robin",
+      "per_seed": [
+        {
+          "seed": 1,
+          "population_sha256": "0482041aa2caa32f5d60cb08b870fa3f4ccac6ac2476981bfa7a775e798b2c86",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95877,
+            "first_attempt_auth_rate": 0.9180585042408776,
+            "eventual_auth_rate": 0.9205057678027966,
+            "request_auth_rate": 0.88016,
+            "captured_volume": 805936881,
+            "estimated_fees": 38538040,
+            "contribution": 203243024,
+            "contribution_per_1000_requests": 2032430.24,
+            "effective_fee_rate": 0.047817690080372434,
+            "technical_error_rate": 0.003337609645691876,
+            "unknown_outcome_rate": 0.0022903876925651294,
+            "retry_recovery_rate": 0.9,
+            "pending_payments": 791,
+            "latency_p50_ms": 252,
+            "latency_p95_ms": 459,
+            "traffic_share": {
+              "psp_a": 0.33860049855544083,
+              "psp_b": 0.39750930880190244,
+              "psp_c": 0.26389019264265673
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95398,
+            "202": 219,
+            "422": 4383
+          },
+          "wall_ms": 35017
+        },
+        {
+          "seed": 2,
+          "population_sha256": "f077623fabf21c4cfc25f1bd350d67725d6290da4f3b804843fc573e53f6c5c1",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95936,
+            "first_attempt_auth_rate": 0.9174677142976554,
+            "eventual_auth_rate": 0.9196932335854892,
+            "request_auth_rate": 0.88022,
+            "captured_volume": 799963917,
+            "estimated_fees": 38461869,
+            "contribution": 201527306,
+            "contribution_per_1000_requests": 2015273.06,
+            "effective_fee_rate": 0.048079504815965346,
+            "technical_error_rate": 0.0028769179452968648,
+            "unknown_outcome_rate": 0.002173277051030217,
+            "retry_recovery_rate": 0.9342105263157895,
+            "pending_payments": 807,
+            "latency_p50_ms": 251,
+            "latency_p95_ms": 456,
+            "traffic_share": {
+              "psp_a": 0.33972648432288194,
+              "psp_b": 0.3947110573715811,
+              "psp_c": 0.26556245830553704
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95500,
+            "202": 208,
+            "422": 4292
+          },
+          "wall_ms": 45475
+        },
+        {
+          "seed": 3,
+          "population_sha256": "695e1fcac08058dc002ed32f0a9a7179ccaec51e00fec3391f6c06a6e296b2a3",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95856,
+            "first_attempt_auth_rate": 0.9181022310081898,
+            "eventual_auth_rate": 0.9204869936301735,
+            "request_auth_rate": 0.88005,
+            "captured_volume": 806567875,
+            "estimated_fees": 38626413,
+            "contribution": 203343950,
+            "contribution_per_1000_requests": 2033439.5,
+            "effective_fee_rate": 0.04788984808005154,
+            "technical_error_rate": 0.0030462360206977134,
+            "unknown_outcome_rate": 0.0021441944627485434,
+            "retry_recovery_rate": 0.9156626506024096,
+            "pending_payments": 815,
+            "latency_p50_ms": 252,
+            "latency_p95_ms": 457,
+            "traffic_share": {
+              "psp_a": 0.33827825070939743,
+              "psp_b": 0.39948464363211483,
+              "psp_c": 0.26223710565848773
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95402,
+            "202": 205,
+            "422": 4393
+          },
+          "wall_ms": 37828
+        }
+      ]
+    },
+    {
+      "arm_id": "least_cost",
+      "label": "Least cost",
+      "per_seed": [
+        {
+          "seed": 1,
+          "population_sha256": "0482041aa2caa32f5d60cb08b870fa3f4ccac6ac2476981bfa7a775e798b2c86",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95904,
+            "first_attempt_auth_rate": 0.9230994488427791,
+            "eventual_auth_rate": 0.9258290889695348,
+            "request_auth_rate": 0.88525,
+            "captured_volume": 808633543,
+            "estimated_fees": 36520726,
+            "contribution": 206069337,
+            "contribution_per_1000_requests": 2060693.37,
+            "effective_fee_rate": 0.045163506159427276,
+            "technical_error_rate": 0.0036390557223890557,
+            "unknown_outcome_rate": 0.002279929301274878,
+            "retry_recovery_rate": 0.9094076655052264,
+            "pending_payments": 792,
+            "latency_p50_ms": 265,
+            "latency_p95_ms": 484,
+            "traffic_share": {
+              "psp_a": 0.03354396062729396,
+              "psp_b": 0.6253858024691358,
+              "psp_c": 0.34107023690357025
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95399,
+            "202": 218,
+            "422": 4383
+          },
+          "wall_ms": 32995
+        },
+        {
+          "seed": 2,
+          "population_sha256": "f077623fabf21c4cfc25f1bd350d67725d6290da4f3b804843fc573e53f6c5c1",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95953,
+            "first_attempt_auth_rate": 0.9225456597149664,
+            "eventual_auth_rate": 0.9248861119237681,
+            "request_auth_rate": 0.88519,
+            "captured_volume": 803874060,
+            "estimated_fees": 36424077,
+            "contribution": 204738141,
+            "contribution_per_1000_requests": 2047381.41,
+            "effective_fee_rate": 0.04531067590363595,
+            "technical_error_rate": 0.003064000083374152,
+            "unknown_outcome_rate": 0.0025389727086554937,
+            "retry_recovery_rate": 0.9142857142857143,
+            "pending_payments": 805,
+            "latency_p50_ms": 265,
+            "latency_p95_ms": 483,
+            "traffic_share": {
+              "psp_a": 0.03168217773284837,
+              "psp_b": 0.6256292143028358,
+              "psp_c": 0.3426886079643159
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95465,
+            "202": 243,
+            "422": 4292
+          },
+          "wall_ms": 54204
+        },
+        {
+          "seed": 3,
+          "population_sha256": "695e1fcac08058dc002ed32f0a9a7179ccaec51e00fec3391f6c06a6e296b2a3",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95856,
+            "first_attempt_auth_rate": 0.9204974531153577,
+            "eventual_auth_rate": 0.9229658916188145,
+            "request_auth_rate": 0.88242,
+            "captured_volume": 808637392,
+            "estimated_fees": 36592496,
+            "contribution": 205998722,
+            "contribution_per_1000_requests": 2059987.22,
+            "effective_fee_rate": 0.04525204543101316,
+            "technical_error_rate": 0.0030358037055583376,
+            "unknown_outcome_rate": 0.0023533841664313284,
+            "retry_recovery_rate": 0.9477911646586346,
+            "pending_payments": 816,
+            "latency_p50_ms": 265,
+            "latency_p95_ms": 481,
+            "traffic_share": {
+              "psp_a": 0.03264271407110666,
+              "psp_b": 0.6271386246035721,
+              "psp_c": 0.3402186613253213
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95382,
+            "202": 225,
+            "422": 4393
+          },
+          "wall_ms": 36454
+        }
+      ]
+    },
+    {
+      "arm_id": "highest_approval",
+      "label": "Highest predicted approval",
+      "per_seed": [
+        {
+          "seed": 1,
+          "population_sha256": "0482041aa2caa32f5d60cb08b870fa3f4ccac6ac2476981bfa7a775e798b2c86",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95825,
+            "first_attempt_auth_rate": 0.9294476923559618,
+            "eventual_auth_rate": 0.9313824947446584,
+            "request_auth_rate": 0.89056,
+            "captured_volume": 814192951,
+            "estimated_fees": 39413915,
+            "contribution": 204843970,
+            "contribution_per_1000_requests": 2048439.7,
+            "effective_fee_rate": 0.04840856820436904,
+            "technical_error_rate": 0.0028072006261414036,
+            "unknown_outcome_rate": 0.002238095736113871,
+            "retry_recovery_rate": 0.8894230769230769,
+            "pending_payments": 791,
+            "latency_p50_ms": 258,
+            "latency_p95_ms": 458,
+            "traffic_share": {
+              "psp_a": 0.5120584398643361,
+              "psp_b": 0.36616749282546307,
+              "psp_c": 0.12177406731020089
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95403,
+            "202": 214,
+            "422": 4383
+          },
+          "wall_ms": 33895
+        },
+        {
+          "seed": 2,
+          "population_sha256": "f077623fabf21c4cfc25f1bd350d67725d6290da4f3b804843fc573e53f6c5c1",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95888,
+            "first_attempt_auth_rate": 0.9263906883437121,
+            "eventual_auth_rate": 0.9280937852635098,
+            "request_auth_rate": 0.88826,
+            "captured_volume": 806628790,
+            "estimated_fees": 39319631,
+            "contribution": 202669006,
+            "contribution_per_1000_requests": 2026690.06,
+            "effective_fee_rate": 0.048745633043918504,
+            "technical_error_rate": 0.0024194894043050225,
+            "unknown_outcome_rate": 0.0025807664980983824,
+            "retry_recovery_rate": 0.9055555555555556,
+            "pending_payments": 799,
+            "latency_p50_ms": 257,
+            "latency_p95_ms": 456,
+            "traffic_share": {
+              "psp_a": 0.5130673285499749,
+              "psp_b": 0.3645815951943935,
+              "psp_c": 0.12235107625563157
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95461,
+            "202": 247,
+            "422": 4292
+          },
+          "wall_ms": 43763
+        },
+        {
+          "seed": 3,
+          "population_sha256": "695e1fcac08058dc002ed32f0a9a7179ccaec51e00fec3391f6c06a6e296b2a3",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95825,
+            "first_attempt_auth_rate": 0.9297959354440575,
+            "eventual_auth_rate": 0.9319296704216219,
+            "request_auth_rate": 0.89099,
+            "captured_volume": 815909747,
+            "estimated_fees": 39521881,
+            "contribution": 205251043,
+            "contribution_per_1000_requests": 2052510.43,
+            "effective_fee_rate": 0.04843903525520697,
+            "technical_error_rate": 0.002734150795721367,
+            "unknown_outcome_rate": 0.002217410859037518,
+            "retry_recovery_rate": 0.9357798165137615,
+            "pending_payments": 822,
+            "latency_p50_ms": 257,
+            "latency_p95_ms": 455,
+            "traffic_share": {
+              "psp_a": 0.5113592486303157,
+              "psp_b": 0.36609444299504307,
+              "psp_c": 0.12254630837464127
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95395,
+            "202": 212,
+            "422": 4393
+          },
+          "wall_ms": 35895
+        }
+      ]
+    },
+    {
+      "arm_id": "expected_contribution",
+      "label": "Expected contribution",
+      "per_seed": [
+        {
+          "seed": 1,
+          "population_sha256": "0482041aa2caa32f5d60cb08b870fa3f4ccac6ac2476981bfa7a775e798b2c86",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95882,
+            "first_attempt_auth_rate": 0.9250342512314755,
+            "eventual_auth_rate": 0.9275651819237165,
+            "request_auth_rate": 0.88691,
+            "captured_volume": 811120229,
+            "estimated_fees": 37782158,
+            "contribution": 205553911,
+            "contribution_per_1000_requests": 2055539.11,
+            "effective_fee_rate": 0.046580219120635445,
+            "technical_error_rate": 0.003410442001627,
+            "unknown_outcome_rate": 0.0022590125186943743,
+            "retry_recovery_rate": 0.9132075471698113,
+            "pending_payments": 790,
+            "latency_p50_ms": 263,
+            "latency_p95_ms": 476,
+            "traffic_share": {
+              "psp_a": 0.20934064787968545,
+              "psp_b": 0.5320393817400555,
+              "psp_c": 0.2586199703802591
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95401,
+            "202": 216,
+            "422": 4383
+          },
+          "wall_ms": 43535
+        },
+        {
+          "seed": 2,
+          "population_sha256": "f077623fabf21c4cfc25f1bd350d67725d6290da4f3b804843fc573e53f6c5c1",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95946,
+            "first_attempt_auth_rate": 0.9245726585029465,
+            "eventual_auth_rate": 0.9268504200275839,
+            "request_auth_rate": 0.88707,
+            "captured_volume": 804575681,
+            "estimated_fees": 37683840,
+            "contribution": 203688864,
+            "contribution_per_1000_requests": 2036888.64,
+            "effective_fee_rate": 0.04683691154219711,
+            "technical_error_rate": 0.002991265920413566,
+            "unknown_outcome_rate": 0.002653905629623438,
+            "retry_recovery_rate": 0.9159663865546218,
+            "pending_payments": 804,
+            "latency_p50_ms": 262,
+            "latency_p95_ms": 474,
+            "traffic_share": {
+              "psp_a": 0.20822129114293456,
+              "psp_b": 0.5340504033518855,
+              "psp_c": 0.25772830550518
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95454,
+            "202": 254,
+            "422": 4292
+          },
+          "wall_ms": 38137
+        },
+        {
+          "seed": 3,
+          "population_sha256": "695e1fcac08058dc002ed32f0a9a7179ccaec51e00fec3391f6c06a6e296b2a3",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95847,
+            "first_attempt_auth_rate": 0.9228717562521572,
+            "eventual_auth_rate": 0.9251937619630362,
+            "request_auth_rate": 0.88455,
+            "captured_volume": 809860856,
+            "estimated_fees": 37864259,
+            "contribution": 205093998,
+            "contribution_per_1000_requests": 2050939.98,
+            "effective_fee_rate": 0.046754030299743246,
+            "technical_error_rate": 0.0029630557033605643,
+            "unknown_outcome_rate": 0.0023533841664313284,
+            "retry_recovery_rate": 0.925,
+            "pending_payments": 817,
+            "latency_p50_ms": 262,
+            "latency_p95_ms": 473,
+            "traffic_share": {
+              "psp_a": 0.20866589460285664,
+              "psp_b": 0.5348524210460421,
+              "psp_c": 0.25648168435110125
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95382,
+            "202": 225,
+            "422": 4393
+          },
+          "wall_ms": 33500
+        }
+      ]
+    },
+    {
+      "arm_id": "static_no_failover",
+      "label": "Static primary, no failover (reported separately)",
+      "per_seed": [
+        {
+          "seed": 1,
+          "population_sha256": "0482041aa2caa32f5d60cb08b870fa3f4ccac6ac2476981bfa7a775e798b2c86",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95617,
+            "first_attempt_auth_rate": 0.923308616668584,
+            "eventual_auth_rate": 0.923308616668584,
+            "request_auth_rate": 0.88284,
+            "captured_volume": 808248122,
+            "estimated_fees": 40573885,
+            "contribution": 201900552,
+            "contribution_per_1000_requests": 2019005.52,
+            "effective_fee_rate": 0.0501997887722899,
+            "technical_error_rate": 0.002206720562243116,
+            "unknown_outcome_rate": 0.0021125950406308503,
+            "retry_recovery_rate": null,
+            "pending_payments": 792,
+            "latency_p50_ms": 244,
+            "latency_p95_ms": 417,
+            "traffic_share": {
+              "psp_a": 0.8826045577669243,
+              "psp_b": 0.09155275735486368,
+              "psp_c": 0.025842684878212032
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95415,
+            "202": 202,
+            "422": 4383
+          },
+          "wall_ms": 40433
+        },
+        {
+          "seed": 2,
+          "population_sha256": "f077623fabf21c4cfc25f1bd350d67725d6290da4f3b804843fc573e53f6c5c1",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95708,
+            "first_attempt_auth_rate": 0.9186588372967777,
+            "eventual_auth_rate": 0.9186588372967777,
+            "request_auth_rate": 0.87923,
+            "captured_volume": 797588139,
+            "estimated_fees": 40510621,
+            "contribution": 198765821,
+            "contribution_per_1000_requests": 1987658.21,
+            "effective_fee_rate": 0.050791403506565934,
+            "technical_error_rate": 0.002068792577422995,
+            "unknown_outcome_rate": 0.0022464161825552723,
+            "retry_recovery_rate": null,
+            "pending_payments": 803,
+            "latency_p50_ms": 244,
+            "latency_p95_ms": 416,
+            "traffic_share": {
+              "psp_a": 0.8836356417436368,
+              "psp_b": 0.08997158022317883,
+              "psp_c": 0.02639277803318427
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95493,
+            "202": 215,
+            "422": 4292
+          },
+          "wall_ms": 35698
+        },
+        {
+          "seed": 3,
+          "population_sha256": "695e1fcac08058dc002ed32f0a9a7179ccaec51e00fec3391f6c06a6e296b2a3",
+          "metrics": {
+            "requests": 100000,
+            "payments": 100000,
+            "resubmissions": 0,
+            "attempts": 95607,
+            "first_attempt_auth_rate": 0.9219199431004006,
+            "eventual_auth_rate": 0.9219199431004006,
+            "request_auth_rate": 0.88142,
+            "captured_volume": 806929178,
+            "estimated_fees": 40691705,
+            "contribution": 201387048,
+            "contribution_per_1000_requests": 2013870.48,
+            "effective_fee_rate": 0.05042785179841396,
+            "technical_error_rate": 0.0023638436516154673,
+            "unknown_outcome_rate": 0.0020918970368278473,
+            "retry_recovery_rate": null,
+            "pending_payments": 821,
+            "latency_p50_ms": 245,
+            "latency_p95_ms": 415,
+            "traffic_share": {
+              "psp_a": 0.8823307916784335,
+              "psp_b": 0.09204346962042528,
+              "psp_c": 0.02562573870114113
+            },
+            "recorded_duplicate_auth_rate": 0,
+            "true_duplicate_requests": 0,
+            "approved_not_held": 0,
+            "focus": null
+          },
+          "http": {
+            "201": 95407,
+            "202": 200,
+            "422": 4393
+          },
+          "wall_ms": 31773
+        }
+      ]
+    }
+  ],
+  "comparisons": [
+    {
+      "arm_id": "round_robin",
+      "metric": "first_attempt_auth_rate",
+      "diff": {
+        "per_seed": [
+          -0.005250112427706344,
+          -0.0011911229991222738,
+          -0.003817712092210823
+        ],
+        "n": 3,
+        "mean": -0.003419649173013147,
+        "sd": 0.002058564879004167,
+        "ci95": [
+          -0.00853382055623493,
+          0.001694522210208636
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "round_robin",
+      "metric": "eventual_auth_rate",
+      "diff": {
+        "per_seed": [
+          -0.004277482037712943,
+          -0.0004074894470682544,
+          -0.0031901429811624915
+        ],
+        "n": 3,
+        "mean": -0.002625038155314563,
+        "sd": 0.0019959254147033302,
+        "ci95": [
+          -0.0075835919240248946,
+          0.0023335156133957686
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "round_robin",
+      "metric": "request_auth_rate",
+      "diff": {
+        "per_seed": [
+          -0.004089999999999927,
+          -0.00039000000000000146,
+          -0.003049999999999997
+        ],
+        "n": 3,
+        "mean": -0.0025099999999999754,
+        "sd": 0.0019081928623700174,
+        "ci95": [
+          -0.007250596436834964,
+          0.0022305964368350135
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "round_robin",
+      "metric": "captured_volume",
+      "diff": {
+        "per_seed": [
+          -3510878,
+          1031650,
+          -2011534
+        ],
+        "n": 3,
+        "mean": -1496920.6666666667,
+        "sd": 2314575.6241327124,
+        "ci95": [
+          -7247109.3257525265,
+          4253267.992419193
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "round_robin",
+      "metric": "estimated_fees",
+      "diff": {
+        "per_seed": [
+          -2097158,
+          -2103858,
+          -2134943
+        ],
+        "n": 3,
+        "mean": -2111986.3333333335,
+        "sd": 20161.322087931967,
+        "ci95": [
+          -2162073.8761266884,
+          -2061898.7905399785
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "round_robin",
+      "metric": "contribution_per_1000_requests",
+      "diff": {
+        "per_seed": [
+          10438.939999999944,
+          24133.530000000028,
+          15314.830000000075
+        ],
+        "n": 3,
+        "mean": 16629.100000000017,
+        "sd": 6941.248305722859,
+        "ci95": [
+          -615.3083793642909,
+          33873.50837936433
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "round_robin",
+      "metric": "effective_fee_rate",
+      "diff": {
+        "per_seed": [
+          -0.002383447112472646,
+          -0.002695421514554236,
+          -0.002521225398076074
+        ],
+        "n": 3,
+        "mean": -0.0025333646750343186,
+        "sd": 0.00015634106441476947,
+        "ci95": [
+          -0.002921768754889811,
+          -0.002144960595178826
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "round_robin",
+      "metric": "unknown_outcome_rate",
+      "diff": {
+        "per_seed": [
+          0.00015687586935377593,
+          -0.00007313913152505545,
+          0.00005229742592069604
+        ],
+        "n": 3,
+        "mean": 0.00004534472124980551,
+        "sd": 0.00011516501306387573,
+        "ci95": [
+          -0.00024076412096679377,
+          0.0003314535634664048
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "round_robin",
+      "metric": "latency_p50_ms",
+      "diff": {
+        "per_seed": [
+          7,
+          7,
+          7
+        ],
+        "n": 3,
+        "mean": 7,
+        "sd": 0,
+        "ci95": [
+          7,
+          7
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "round_robin",
+      "metric": "true_duplicate_requests",
+      "diff": {
+        "per_seed": [
+          0,
+          0,
+          0
+        ],
+        "n": 3,
+        "mean": 0,
+        "sd": 0,
+        "ci95": [
+          0,
+          0
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "first_attempt_auth_rate",
+      "diff": {
+        "per_seed": [
+          -0.00020916782580493454,
+          0.003886822418188718,
+          -0.0014224899850429074
+        ],
+        "n": 3,
+        "mean": 0.000751721535780292,
+        "sd": 0.002782028185098606,
+        "ci95": [
+          -0.006159777381091554,
+          0.007663220452652138
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "eventual_auth_rate",
+      "diff": {
+        "per_seed": [
+          0.0010458391290252278,
+          0.004785388891210718,
+          -0.0007112449925215092
+        ],
+        "n": 3,
+        "mean": 0.0017066610092381456,
+        "sd": 0.0028072691678879685,
+        "ci95": [
+          -0.005267545045592937,
+          0.008680867064069227
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "request_auth_rate",
+      "diff": {
+        "per_seed": [
+          0.0010000000000000009,
+          0.0045800000000000285,
+          -0.0006800000000000139
+        ],
+        "n": 3,
+        "mean": 0.0016333333333333384,
+        "sd": 0.00268658395240749,
+        "ci95": [
+          -0.005041049829499901,
+          0.008307716496166578
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "captured_volume",
+      "diff": {
+        "per_seed": [
+          -814216,
+          4941793,
+          57983
+        ],
+        "n": 3,
+        "mean": 1395186.6666666667,
+        "sd": 3102256.458874787,
+        "ci95": [
+          -6311867.586132651,
+          9102240.919465985
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "estimated_fees",
+      "diff": {
+        "per_seed": [
+          -4114472,
+          -4141650,
+          -4168860
+        ],
+        "n": 3,
+        "mean": -4141660.6666666665,
+        "sd": 27194.001568973505,
+        "ci95": [
+          -4209219.763801662,
+          -4074101.5695316712
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "contribution_per_1000_requests",
+      "diff": {
+        "per_seed": [
+          38702.070000000065,
+          56241.87999999989,
+          41862.55000000005
+        ],
+        "n": 3,
+        "mean": 45602.166666666664,
+        "sd": 9348.78512531075,
+        "ci95": [
+          22376.62257845582,
+          68827.71075487751
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "effective_fee_rate",
+      "diff": {
+        "per_seed": [
+          -0.005037631033417804,
+          -0.0054642504268836295,
+          -0.005159028047114454
+        ],
+        "n": 3,
+        "mean": -0.005220303169138629,
+        "sd": 0.00021981129896935544,
+        "ci95": [
+          -0.0057663887777893,
+          -0.004674217560487959
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "unknown_outcome_rate",
+      "diff": {
+        "per_seed": [
+          0.00014641747806352435,
+          0.00029255652610022135,
+          0.0002614871296034811
+        ],
+        "n": 3,
+        "mean": 0.0002334870445890756,
+        "sd": 0.00007698804394760566,
+        "ci95": [
+          0.00004222270542599167,
+          0.0004247513837521595
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "latency_p50_ms",
+      "diff": {
+        "per_seed": [
+          20,
+          21,
+          20
+        ],
+        "n": 3,
+        "mean": 20.333333333333332,
+        "sd": 0.5773502691896258,
+        "ci95": [
+          18.898999999999997,
+          21.767666666666667
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "least_cost",
+      "metric": "true_duplicate_requests",
+      "diff": {
+        "per_seed": [
+          0,
+          0,
+          0
+        ],
+        "n": 3,
+        "mean": 0,
+        "sd": 0,
+        "ci95": [
+          0,
+          0
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "first_attempt_auth_rate",
+      "diff": {
+        "per_seed": [
+          0.006139075687377815,
+          0.007731851046934413,
+          0.007875992343656879
+        ],
+        "n": 3,
+        "mean": 0.007248973025989702,
+        "sd": 0.0009638974297343681,
+        "ci95": [
+          0.0048543258123963165,
+          0.009643620239583088
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "eventual_auth_rate",
+      "diff": {
+        "per_seed": [
+          0.006599244904148871,
+          0.007993062230952419,
+          0.0082525338102859
+        ],
+        "n": 3,
+        "mean": 0.00761494698179573,
+        "sd": 0.0008891397010720882,
+        "ci95": [
+          0.005406023249885486,
+          0.009823870713705975
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "request_auth_rate",
+      "diff": {
+        "per_seed": [
+          0.006310000000000038,
+          0.007650000000000046,
+          0.007889999999999953
+        ],
+        "n": 3,
+        "mean": 0.007283333333333346,
+        "sd": 0.0008514301693816614,
+        "ci95": [
+          0.005168092831819595,
+          0.009398573834847096
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "captured_volume",
+      "diff": {
+        "per_seed": [
+          4745192,
+          7696523,
+          7330338
+        ],
+        "n": 3,
+        "mean": 6590684.333333333,
+        "sd": 1608696.468526718,
+        "ci95": [
+          2594138.2309781937,
+          10587230.435688473
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "estimated_fees",
+      "diff": {
+        "per_seed": [
+          -1221283,
+          -1246096,
+          -1239475
+        ],
+        "n": 3,
+        "mean": -1235618,
+        "sd": 12848.290898014413,
+        "ci95": [
+          -1267537.4999895853,
+          -1203698.5000104147
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "contribution_per_1000_requests",
+      "diff": {
+        "per_seed": [
+          26448.399999999907,
+          35550.53000000003,
+          34385.76000000001
+        ],
+        "n": 3,
+        "mean": 32128.22999999998,
+        "sd": 4953.23368214146,
+        "ci95": [
+          19822.722308703727,
+          44433.737691296235
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "effective_fee_rate",
+      "diff": {
+        "per_seed": [
+          -0.0017925689884760385,
+          -0.0020292932866010777,
+          -0.0019720382229206426
+        ],
+        "n": 3,
+        "mean": -0.001931300165999253,
+        "sd": 0.00012350826001525524,
+        "ci95": [
+          -0.0022381364553986384,
+          -0.0016244638765998674
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "unknown_outcome_rate",
+      "diff": {
+        "per_seed": [
+          0.00010458391290251758,
+          0.00033435031554311006,
+          0.00012551382220967085
+        ],
+        "n": 3,
+        "mean": 0.00018814935021843282,
+        "sd": 0.00012704549174332014,
+        "ci95": [
+          -0.00012747461911467647,
+          0.0005037733195515421
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "latency_p50_ms",
+      "diff": {
+        "per_seed": [
+          13,
+          13,
+          12
+        ],
+        "n": 3,
+        "mean": 12.666666666666666,
+        "sd": 0.5773502691896257,
+        "ci95": [
+          11.232333333333333,
+          14.100999999999999
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "highest_approval",
+      "metric": "true_duplicate_requests",
+      "diff": {
+        "per_seed": [
+          0,
+          0,
+          0
+        ],
+        "n": 3,
+        "mean": 0,
+        "sd": 0,
+        "ci95": [
+          0,
+          0
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "first_attempt_auth_rate",
+      "diff": {
+        "per_seed": [
+          0.0017256345628915426,
+          0.00591382120616879,
+          0.0009518131517566308
+        ],
+        "n": 3,
+        "mean": 0.002863756306938988,
+        "sd": 0.002669620162348566,
+        "ci95": [
+          -0.0037684830640928976,
+          0.009495995677970874
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "eventual_auth_rate",
+      "diff": {
+        "per_seed": [
+          0.002781932083206984,
+          0.006749696995026477,
+          0.0015166253517001627
+        ],
+        "n": 3,
+        "mean": 0.0036827514766445413,
+        "sd": 0.0027303601210722007,
+        "ci95": [
+          -0.0031003864946164295,
+          0.010465889447905512
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "request_auth_rate",
+      "diff": {
+        "per_seed": [
+          0.0026599999999999957,
+          0.006460000000000021,
+          0.0014499999999999513
+        ],
+        "n": 3,
+        "mean": 0.0035233333333333228,
+        "sd": 0.0026141984112407193,
+        "ci95": [
+          -0.0029712196638491733,
+          0.01001788633051582
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "captured_volume",
+      "diff": {
+        "per_seed": [
+          1672470,
+          5643414,
+          1281447
+        ],
+        "n": 3,
+        "mean": 2865777,
+        "sd": 2413436.393290488,
+        "ci95": [
+          -3130015.245208717,
+          8861569.245208718
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "estimated_fees",
+      "diff": {
+        "per_seed": [
+          -2853040,
+          -2881887,
+          -2897097
+        ],
+        "n": 3,
+        "mean": -2877341.3333333335,
+        "sd": 22377.491511188946,
+        "ci95": [
+          -2932934.590501003,
+          -2821748.076165664
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "contribution_per_1000_requests",
+      "diff": {
+        "per_seed": [
+          33547.810000000056,
+          45749.10999999987,
+          32815.310000000056
+        ],
+        "n": 3,
+        "mean": 37370.743333333325,
+        "sd": 7265.115970397979,
+        "ci95": [
+          19321.738140176287,
+          55419.748526490366
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "effective_fee_rate",
+      "diff": {
+        "per_seed": [
+          -0.003620918072209635,
+          -0.003938014788322473,
+          -0.0036570431783843685
+        ],
+        "n": 3,
+        "mean": -0.0037386586796388254,
+        "sd": 0.00017358974444404467,
+        "ci95": [
+          -0.004169914314334184,
+          -0.003307403044943467
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "unknown_outcome_rate",
+      "diff": {
+        "per_seed": [
+          0.00012550069548302074,
+          0.0004074894470681655,
+          0.0002614871296034811
+        ],
+        "n": 3,
+        "mean": 0.0002648257573848891,
+        "sd": 0.00014102401863418234,
+        "ci95": [
+          -0.0000855256003992591,
+          0.0006151771151690373
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "latency_p50_ms",
+      "diff": {
+        "per_seed": [
+          18,
+          18,
+          17
+        ],
+        "n": 3,
+        "mean": 17.666666666666668,
+        "sd": 0.5773502691896258,
+        "ci95": [
+          16.232333333333333,
+          19.101000000000003
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "expected_contribution",
+      "metric": "true_duplicate_requests",
+      "diff": {
+        "per_seed": [
+          0,
+          0,
+          0
+        ],
+        "n": 3,
+        "mean": 0,
+        "sd": 0,
+        "ci95": [
+          0,
+          0
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "first_attempt_auth_rate",
+      "diff": {
+        "per_seed": [
+          0,
+          0,
+          0
+        ],
+        "n": 3,
+        "mean": 0,
+        "sd": 0,
+        "ci95": [
+          0,
+          0
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "eventual_auth_rate",
+      "diff": {
+        "per_seed": [
+          -0.0014746331719255323,
+          -0.0014418857357797465,
+          -0.0017571935109353953
+        ],
+        "n": 3,
+        "mean": -0.0015579041395468913,
+        "sd": 0.00017336461231995807,
+        "ci95": [
+          -0.0019886004699044605,
+          -0.0011272078091893222
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "request_auth_rate",
+      "diff": {
+        "per_seed": [
+          -0.0014100000000000223,
+          -0.0013800000000000479,
+          -0.0016800000000000148
+        ],
+        "n": 3,
+        "mean": -0.0014900000000000284,
+        "sd": 0.00016522711641857023,
+        "ci95": [
+          -0.0019004800383697082,
+          -0.0010795199616303486
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "captured_volume",
+      "diff": {
+        "per_seed": [
+          -1199637,
+          -1344128,
+          -1650231
+        ],
+        "n": 3,
+        "mean": -1397998.6666666667,
+        "sd": 230076.67146917206,
+        "ci95": [
+          -1969586.9324412998,
+          -826410.4008920336
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "estimated_fees",
+      "diff": {
+        "per_seed": [
+          -61313,
+          -55106,
+          -69651
+        ],
+        "n": 3,
+        "mean": -62023.333333333336,
+        "sd": 7298.471506646671,
+        "ci95": [
+          -80155.2049596521,
+          -43891.461707014576
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "contribution_per_1000_requests",
+      "diff": {
+        "per_seed": [
+          -2985.780000000028,
+          -3481.320000000065,
+          -4254.189999999944
+        ],
+        "n": 3,
+        "mean": -3573.7633333333456,
+        "sd": 639.2380694493037,
+        "ci95": [
+          -5161.846893480856,
+          -1985.6797731858348
+        ],
+        "excludes_zero": true
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "effective_fee_rate",
+      "diff": {
+        "per_seed": [
+          -0.0000013484205551791972,
+          0.00001647717604635196,
+          0.00001677832028634807
+        ],
+        "n": 3,
+        "mean": 0.000010635691925840277,
+        "sd": 0.00001037963804434508,
+        "ci95": [
+          -0.000015150839456288811,
+          0.00003642222330796936
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "unknown_outcome_rate",
+      "diff": {
+        "per_seed": [
+          -0.000020916782580503168,
+          0,
+          0
+        ],
+        "n": 3,
+        "mean": -0.000006972260860167723,
+        "sd": 0.00001207631005343438,
+        "ci95": [
+          -0.00003697389934146943,
+          0.000023029377621133987
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "latency_p50_ms",
+      "diff": {
+        "per_seed": [
+          -1,
+          0,
+          0
+        ],
+        "n": 3,
+        "mean": -0.3333333333333333,
+        "sd": 0.5773502691896258,
+        "ci95": [
+          -1.7676666666666667,
+          1.1010000000000002
+        ],
+        "excludes_zero": false
+      }
+    },
+    {
+      "arm_id": "static_no_failover",
+      "metric": "true_duplicate_requests",
+      "diff": {
+        "per_seed": [
+          0,
+          0,
+          0
+        ],
+        "n": 3,
+        "mean": 0,
+        "sd": 0,
+        "ci95": [
+          0,
+          0
+        ],
+        "excludes_zero": false
+      }
+    }
+  ]
+}

@@ -34,6 +34,8 @@ import {
   type UserRow,
   type Scope,
   type TransitionInput,
+  type ExperimentArmRow,
+  type ExperimentRow,
 } from "./types.ts";
 
 const clone = <T>(x: T): T => structuredClone(x);
@@ -65,12 +67,22 @@ export class MemoryPaymentStore implements PaymentStore {
   private readonly policies = new Map<string, RoutingPolicyRow>();
   private readonly unresolved = new Map<string, UnresolvedRow>();
   private readonly guardEvents: GuardEventRow[] = [];
+  // Secondary indexes (M8: experiment arms run 100k payments in memory). They hold the SAME
+  // objects as the primary maps, so in-place updates stay visible; keys never change after insert.
+  private readonly opIndex = new Map<string, OperationRow>();
+  private readonly inProgressOps = new Set<OperationRow>();
+  private readonly attemptByKey = new Map<string, AttemptRow>();
+  private readonly attemptsByPayment = new Map<string, AttemptRow[]>();
+  private readonly decisionIds = new Set<string>();
+  private readonly captureKeys = new Set<string>();
+  private readonly firstDecision = new Map<string, RoutingDecisionRow>();
+  private readonly eventsByRef = new Map<string, ProviderEventRow[]>();
+  private readonly pendingEvents = new Set<ProviderEventRow>();
   /** Audit trail (append-only). */
   readonly audit: AuditRow[] = [];
 
   private opById(id: string): OperationRow | undefined {
-    for (const op of this.operations.values()) if (op.operation_id === id) return op;
-    return undefined;
+    return this.opIndex.get(id);
   }
 
   // ---- seeding helpers (tests/demo) ----
@@ -114,7 +126,10 @@ export class MemoryPaymentStore implements PaymentStore {
     const key = `${op.merchant_id}:${op.environment}:${op.operation_type}:${op.idempotency_key}`;
     const existing = this.operations.get(key);
     if (existing) return { claimed: false, existing: clone(existing) };
-    this.operations.set(key, clone(op));
+    const stored = clone(op);
+    this.operations.set(key, stored);
+    this.opIndex.set(stored.operation_id, stored);
+    if (stored.status === "in_progress") this.inProgressOps.add(stored);
     return { claimed: true };
   }
 
@@ -122,17 +137,14 @@ export class MemoryPaymentStore implements PaymentStore {
     operationId: string,
     result: { response_status: number; response_body: unknown; payment_id: string | null },
   ): Promise<void> {
-    for (const op of this.operations.values()) {
-      if (op.operation_id === operationId) {
-        op.status = "completed";
-        op.response_status = result.response_status;
-        op.response_body = clone(result.response_body);
-        op.payment_id = result.payment_id;
-        op.completed_at = new Date().toISOString();
-        return;
-      }
-    }
-    throw new Error(`Unknown operation ${operationId}`);
+    const op = this.opById(operationId);
+    if (!op) throw new Error(`Unknown operation ${operationId}`);
+    op.status = "completed";
+    op.response_status = result.response_status;
+    op.response_body = clone(result.response_body);
+    op.payment_id = result.payment_id;
+    op.completed_at = new Date().toISOString();
+    this.inProgressOps.delete(op);
   }
 
   async insertPayment(
@@ -167,7 +179,7 @@ export class MemoryPaymentStore implements PaymentStore {
     limit: number,
     runId: string | null = null,
   ): Promise<OperationRow[]> {
-    return [...this.operations.values()]
+    return [...this.inProgressOps]
       .filter(
         (o) =>
           o.status === "in_progress" &&
@@ -207,6 +219,8 @@ export class MemoryPaymentStore implements PaymentStore {
         op.payment_id === null
       ) {
         this.operations.delete(k);
+        this.opIndex.delete(op.operation_id);
+        this.inProgressOps.delete(op);
       }
     }
   }
@@ -405,18 +419,20 @@ export class MemoryPaymentStore implements PaymentStore {
     }
     if (this.attemptKeys.has(indexKey)) throw new Error(`Duplicate attempt index ${indexKey}`);
     this.attemptKeys.add(key).add(indexKey);
-    this.attempts.set(row.attempt_id, clone(row));
+    const stored = clone(row);
+    this.attempts.set(row.attempt_id, stored);
+    this.attemptByKey.set(stored.provider_operation_key, stored);
+    const list = this.attemptsByPayment.get(stored.payment_id);
+    if (list) list.push(stored);
+    else this.attemptsByPayment.set(stored.payment_id, [stored]);
   }
 
   async updateAttempt(attemptId: string, patch: AttemptPatch, at: string): Promise<AttemptRow> {
     const a = this.attempts.get(attemptId);
     if (!a) throw new Error(`Unknown attempt ${attemptId}`);
     if (patch.status === "authorized") {
-      const other = [...this.attempts.values()].find(
-        (x) =>
-          x.payment_id === a.payment_id &&
-          x.attempt_id !== a.attempt_id &&
-          x.status === "authorized",
+      const other = (this.attemptsByPayment.get(a.payment_id) ?? []).find(
+        (x) => x.attempt_id !== a.attempt_id && x.status === "authorized",
       );
       if (other) throw new Error(`Payment ${a.payment_id} already has an authorized attempt`);
     }
@@ -426,17 +442,20 @@ export class MemoryPaymentStore implements PaymentStore {
 
   async listAttempts(scope: Scope, paymentId: string): Promise<AttemptRow[]> {
     if (!(await this.getPayment(scope, paymentId))) return [];
-    return [...this.attempts.values()]
-      .filter((a) => a.payment_id === paymentId)
+    return [...(this.attemptsByPayment.get(paymentId) ?? [])]
       .sort((x, y) => x.attempt_index - y.attempt_index)
       .map(clone);
   }
 
   async insertRoutingDecision(row: RoutingDecisionRow): Promise<void> {
-    if (this.decisions.some((d) => d.decision_id === row.decision_id)) {
+    if (this.decisionIds.has(row.decision_id)) {
       throw new Error(`Duplicate decision ${row.decision_id}`);
     }
-    this.decisions.push(clone(row));
+    const stored = clone(row);
+    this.decisions.push(stored);
+    this.decisionIds.add(stored.decision_id);
+    if (stored.attempt_context === "first_attempt" && !this.firstDecision.has(stored.payment_id))
+      this.firstDecision.set(stored.payment_id, stored);
   }
 
   async listRoutingDecisions(scope: Scope, paymentId: string): Promise<RoutingDecisionRow[]> {
@@ -447,8 +466,8 @@ export class MemoryPaymentStore implements PaymentStore {
   async findAttemptByProviderKey(
     key: string,
   ): Promise<{ attempt: AttemptRow; scope: Scope } | null> {
-    for (const a of this.attempts.values()) {
-      if (a.provider_operation_key !== key) continue;
+    const a = this.attemptByKey.get(key);
+    if (a) {
       const p = this.payments.get(a.payment_id)!;
       return {
         attempt: clone(a),
@@ -467,7 +486,13 @@ export class MemoryPaymentStore implements PaymentStore {
       existing.delivery_count += 1;
       return { inserted: false, row: clone(existing) };
     }
-    this.providerEvents.set(k, clone(row));
+    const stored = clone(row);
+    this.providerEvents.set(k, stored);
+    const ref = `${stored.provider_id}:${stored.provider_reference}`;
+    const list = this.eventsByRef.get(ref);
+    if (list) list.push(stored);
+    else this.eventsByRef.set(ref, [stored]);
+    this.trackPending(stored);
     return { inserted: true, row: clone(row) };
   }
 
@@ -484,6 +509,7 @@ export class MemoryPaymentStore implements PaymentStore {
     const e = this.providerEvents.get(`${provider}:${eventId}`);
     if (!e) throw new Error(`Unknown provider event ${provider}:${eventId}`);
     Object.assign(e, clone(patch));
+    this.trackPending(e);
   }
 
   async listProviderEvents(filter: {
@@ -502,8 +528,14 @@ export class MemoryPaymentStore implements PaymentStore {
       .map(clone);
   }
 
+  private trackPending(e: ProviderEventRow): void {
+    if (e.processing_status === "received" || e.processing_status === "failed")
+      this.pendingEvents.add(e);
+    else this.pendingEvents.delete(e);
+  }
+
   async listDueProviderEvents(now: string, limit: number): Promise<ProviderEventRow[]> {
-    return [...this.providerEvents.values()]
+    return [...this.pendingEvents]
       .filter(
         (e) =>
           (e.processing_status === "received" || e.processing_status === "failed") &&
@@ -519,12 +551,8 @@ export class MemoryPaymentStore implements PaymentStore {
 
   async maxProcessedSequence(provider: ProviderId, reference: string): Promise<number> {
     let max = 0;
-    for (const e of this.providerEvents.values())
-      if (
-        e.provider_id === provider &&
-        e.provider_reference === reference &&
-        ["applied", "ignored_already_applied", "conflict"].includes(e.processing_status)
-      )
+    for (const e of this.eventsByRef.get(`${provider}:${reference}`) ?? [])
+      if (["applied", "ignored_already_applied", "conflict"].includes(e.processing_status))
         max = Math.max(max, e.sequence);
     return max;
   }
@@ -557,6 +585,62 @@ export class MemoryPaymentStore implements PaymentStore {
 
   // ---------------------------------------------------------------- M7 analytics / runs / users
   private readonly runs = new Map<string, RunRow>();
+  private readonly experiments = new Map<string, ExperimentRow>();
+  private readonly experimentArms: ExperimentArmRow[] = [];
+
+  async insertExperiment(row: ExperimentRow): Promise<void> {
+    if (this.experiments.has(row.experiment_id))
+      throw new Error(`experiment ${row.experiment_id} exists`);
+    this.experiments.set(row.experiment_id, clone(row));
+  }
+
+  async insertExperimentArm(row: ExperimentArmRow): Promise<void> {
+    if (!this.experiments.has(row.experiment_id)) throw new Error("unknown experiment");
+    if (
+      this.experimentArms.some(
+        (a) =>
+          a.experiment_id === row.experiment_id && a.arm_id === row.arm_id && a.seed === row.seed,
+      )
+    )
+      throw new Error(`duplicate arm ${row.arm_id} seed ${row.seed}`);
+    this.experimentArms.push(clone(row));
+  }
+
+  async finishExperiment(
+    experimentId: string,
+    result: {
+      status: Exclude<ExperimentRow["status"], "running">;
+      manifest: Record<string, unknown>;
+      comparisons: unknown[];
+      error: string | null;
+    },
+    at: string,
+  ): Promise<void> {
+    const e = this.experiments.get(experimentId);
+    if (!e || e.status !== "running") throw new Error("a finished experiment is immutable");
+    Object.assign(e, clone(result), { completed_at: at });
+  }
+
+  async getExperiment(scope: Scope, experimentId: string): Promise<ExperimentRow | null> {
+    const e = this.experiments.get(experimentId);
+    return e && inScope(e, scope) ? clone(e) : null;
+  }
+
+  async listExperiments(scope: Scope, limit: number): Promise<ExperimentRow[]> {
+    return [...this.experiments.values()]
+      .filter((e) => inScope(e, scope))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, limit)
+      .map(clone);
+  }
+
+  async listExperimentArms(scope: Scope, experimentId: string): Promise<ExperimentArmRow[]> {
+    if (!(await this.getExperiment(scope, experimentId))) return [];
+    return this.experimentArms
+      .filter((a) => a.experiment_id === experimentId)
+      .sort((a, b) => a.seed - b.seed || a.arm_id.localeCompare(b.arm_id))
+      .map(clone);
+  }
   private readonly users = new Map<string, UserRow>();
 
   async listPaymentFacts(scope: Scope, q: FactQuery): Promise<PaymentFact[]> {
@@ -585,9 +669,7 @@ export class MemoryPaymentStore implements PaymentStore {
     }
     return pays.map((p) => {
       const cred = this.credentials.get(credKey(scope, p.credential_id));
-      const firstDecision = this.decisions.find(
-        (d) => d.payment_id === p.payment_id && d.attempt_context === "first_attempt",
-      );
+      const firstDecision = this.firstDecision.get(p.payment_id);
       const events = evs.get(p.payment_id) ?? [];
       return toFact(
         p,
@@ -654,13 +736,10 @@ export class MemoryPaymentStore implements PaymentStore {
   }
 
   async insertCapture(row: CaptureRow): Promise<void> {
-    if (
-      [...this.captures.values()].some(
-        (c) => c.provider_operation_key === row.provider_operation_key,
-      )
-    ) {
+    if (this.captureKeys.has(row.provider_operation_key)) {
       throw new Error(`Duplicate capture key ${row.provider_operation_key}`);
     }
+    this.captureKeys.add(row.provider_operation_key);
     this.captures.set(row.capture_id, clone(row));
   }
 

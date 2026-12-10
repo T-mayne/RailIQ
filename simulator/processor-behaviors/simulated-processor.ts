@@ -327,6 +327,11 @@ export class SimulatedProcessor implements PaymentProcessor {
     return this.outbox.map((e) => ({ ...e }));
   }
 
+  /** Events from index `from` onward (incremental pull; avoids copying the whole outbox). */
+  eventsSince(from: number): ProviderEvent[] {
+    return this.outbox.slice(from).map((e) => ({ ...e }));
+  }
+
   // ----------------------------------------------------------------------- internals
 
   private get seed(): number {

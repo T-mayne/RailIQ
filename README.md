@@ -94,6 +94,7 @@ npm run health                    # M6: breaker states + recent transitions (--o
 npm run events -- list|dead|replay  # M6: provider webhook events
 npm run demo:outage               # M6: scripted PSP A outage, 4 arms -> docs/reports/OUTAGE_DEMO_M6.md
 npm run populate                  # M7: 20,000 synthetic payments through the real service (run-tagged)
+npm run experiment -- run all      # M8: reference experiments A–F (≈ 20 min), stored + docs/reports/experiments/
 # then open http://localhost:3000/login and pick a synthetic role (viewer / analyst / admin)
 ```
 

@@ -4,23 +4,23 @@ Source: [spec](spec/MASTER_SPEC.md) §25, §29. The five-week plan (75–120 h) 
 estimate, not a guarantee. Each milestone stops at its gate for product-owner review. If the
 schedule slips, publish scoped V1 and keep remaining milestones explicit — never cut financial safety.
 
-| #   | Milestone                                                                                                                                                                                                                 | Spec days   | Release | Gate (acceptance)                                                                                                                                                                           | Status                      |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| M1  | Foundations + first vertical slice: docs, setup, synthetic world, generator, adapter contract, PSP A, recorder, CLI demo                                                                                                  | 1–5, part 7 | V1      | Synthetic payment generated reproducibly, submitted to an independent simulated processor, outcome observed and recorded accurately incl. timeout after authorization; all slice tests pass | Done (committed 105edb7)    |
-| M2  | PSP B & C through the shared contract suite; signed provider event outbox with duplication/reordering; scenario library (outage, partial degradation, latency, drift, fee change, correlated outage); simulator QA report | 6–7         | V1      | Week-1 gate: three independent providers reproduce seeded outcomes incl. lost response; router has no access to hidden model                                                                | Done                        |
-| M3  | Next.js app skeleton + local Postgres (Supabase CLI) migrations; canonical payment state machine; `/api/v1/payments` create/get/attempts/capture/cancel; merchant-API idempotency; test API keys; correlation IDs         | 8–9         | V1      | API creates, authorizes, retrieves, captures and traces a synthetic payment; rejects invalid input/transitions; unresolved status returned correctly                                        | Done (committed 647aee1)    |
-| M4  | Capability registry + exclusions; pricing/FX engine (versioned); bootstrap observations; hierarchical smoothed estimator                                                                                                  | 10–12       | V1      | UK MC scored per eligible provider without executing all; sparse fallback deterministic; no-route and ineligible cases tested                                                               | Done (committed ea79af2)    |
-| M5  | Five strategies + latency demo objective; decision logs; policies (versions); retry policy; three-layer idempotency; concurrency and crash recovery; unresolved queue                                                     | 13–14       | V1      | Week-2 gate: payment routes intelligently, records evidence, survives safe failure cases; no alternate auth after lost response                                                             | Done (committed 3d1dd43)    |
-| M6  | Health metrics + circuit breakers; webhook/event ingestion, dedupe, stale-event protection, replay/dead-letter                                                                                                            | 15–16       | V1      | Breaker opens only on appropriate signals; recovery; idempotent replay; all-route failure returns non-executed status                                                                       | Done (committed 4d03acd)    |
-| M7  | Central metric definitions + analytics; overview; transaction explorer + traces; policy, processor, simulator screens; Playwright                                                                                         | 17–20       | V1      | Every screen on the same API; drill-downs reconcile; no hardcoded KPIs                                                                                                                      | M7b done — awaiting review  |
-| M8  | Experiment lab + CLI runner + reference runs with manifests; security/QA; release docs; tag v1                                                                                                                            | 21          | V1      | Week-3 gate: publishable V1 with actual reproducible results, if tests pass                                                                                                                 | Planned                     |
-| M9  | Point-in-time ML data; logistic regression (scikit-learn); calibration/evaluation; TS inference + parity tests; model governance                                                                                          | 22–25       | V2      | No leakage; calibrated; parity tested; results reported even without uplift                                                                                                                 | Planned                     |
-| M10 | Controlled exploration (epsilon-greedy); drift scenarios; economic comparison + model report                                                                                                                              | 26–28       | V2      | Week-4 gate: adaptation evaluated vs baselines incl. negative cases                                                                                                                         | Planned                     |
-| M11 | Stripe sandbox adapter (PaymentIntents, test keys only, owner-authorized); lifecycle/webhook tests                                                                                                                        | 29–30       | V2      | Contract suite passes against sandbox; live mode rejected                                                                                                                                   | Planned (needs owner setup) |
-| M12 | Fee/settlement reconciliation; exceptions lifecycle                                                                                                                                                                       | 31          | V2      | Exceptions generated and matched from independent data                                                                                                                                      | Planned                     |
-| M13 | Typed analytics tools; Copilot UI + evaluation fixtures; no-key guided mode                                                                                                                                               | 32–33       | V2      | Cites tool outputs, no invented metrics, no mutations, fails safely                                                                                                                         | Planned                     |
-| M14 | Final security, deployment (Vercel/Supabase, owner-approved), browser QA; case study, video, recruiter package; tag v2                                                                                                    | 34–35       | V2      | Week-5 gate: release only verified capabilities                                                                                                                                             | Planned                     |
-| V3  | Contextual bandit; advanced policy experiments; multi-merchant admin; APMs (bank transfer, mobile money, stablecoins); risk/chargeback economics; interchange-plus and contracts; scaling research                        | —           | V3      | Prerequisites + tests specified before work starts                                                                                                                                          | Backlog                     |
+| #   | Milestone                                                                                                                                                                                                                 | Spec days   | Release | Gate (acceptance)                                                                                                                                                                           | Status                                     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| M1  | Foundations + first vertical slice: docs, setup, synthetic world, generator, adapter contract, PSP A, recorder, CLI demo                                                                                                  | 1–5, part 7 | V1      | Synthetic payment generated reproducibly, submitted to an independent simulated processor, outcome observed and recorded accurately incl. timeout after authorization; all slice tests pass | Done (committed 105edb7)                   |
+| M2  | PSP B & C through the shared contract suite; signed provider event outbox with duplication/reordering; scenario library (outage, partial degradation, latency, drift, fee change, correlated outage); simulator QA report | 6–7         | V1      | Week-1 gate: three independent providers reproduce seeded outcomes incl. lost response; router has no access to hidden model                                                                | Done                                       |
+| M3  | Next.js app skeleton + local Postgres (Supabase CLI) migrations; canonical payment state machine; `/api/v1/payments` create/get/attempts/capture/cancel; merchant-API idempotency; test API keys; correlation IDs         | 8–9         | V1      | API creates, authorizes, retrieves, captures and traces a synthetic payment; rejects invalid input/transitions; unresolved status returned correctly                                        | Done (committed 647aee1)                   |
+| M4  | Capability registry + exclusions; pricing/FX engine (versioned); bootstrap observations; hierarchical smoothed estimator                                                                                                  | 10–12       | V1      | UK MC scored per eligible provider without executing all; sparse fallback deterministic; no-route and ineligible cases tested                                                               | Done (committed ea79af2)                   |
+| M5  | Five strategies + latency demo objective; decision logs; policies (versions); retry policy; three-layer idempotency; concurrency and crash recovery; unresolved queue                                                     | 13–14       | V1      | Week-2 gate: payment routes intelligently, records evidence, survives safe failure cases; no alternate auth after lost response                                                             | Done (committed 3d1dd43)                   |
+| M6  | Health metrics + circuit breakers; webhook/event ingestion, dedupe, stale-event protection, replay/dead-letter                                                                                                            | 15–16       | V1      | Breaker opens only on appropriate signals; recovery; idempotent replay; all-route failure returns non-executed status                                                                       | Done (committed 4d03acd)                   |
+| M7  | Central metric definitions + analytics; overview; transaction explorer + traces; policy, processor, simulator screens; Playwright                                                                                         | 17–20       | V1      | Every screen on the same API; drill-downs reconcile; no hardcoded KPIs                                                                                                                      | M7b done — awaiting review                 |
+| M8  | Experiment lab + CLI runner + reference runs with manifests; security/QA; release docs; tag v1                                                                                                                            | 21          | V1      | Week-3 gate: publishable V1 with actual reproducible results, if tests pass                                                                                                                 | M8a at gate (awaiting review); M8b planned |
+| M9  | Point-in-time ML data; logistic regression (scikit-learn); calibration/evaluation; TS inference + parity tests; model governance                                                                                          | 22–25       | V2      | No leakage; calibrated; parity tested; results reported even without uplift                                                                                                                 | Planned                                    |
+| M10 | Controlled exploration (epsilon-greedy); drift scenarios; economic comparison + model report                                                                                                                              | 26–28       | V2      | Week-4 gate: adaptation evaluated vs baselines incl. negative cases                                                                                                                         | Planned                                    |
+| M11 | Stripe sandbox adapter (PaymentIntents, test keys only, owner-authorized); lifecycle/webhook tests                                                                                                                        | 29–30       | V2      | Contract suite passes against sandbox; live mode rejected                                                                                                                                   | Planned (needs owner setup)                |
+| M12 | Fee/settlement reconciliation; exceptions lifecycle                                                                                                                                                                       | 31          | V2      | Exceptions generated and matched from independent data                                                                                                                                      | Planned                                    |
+| M13 | Typed analytics tools; Copilot UI + evaluation fixtures; no-key guided mode                                                                                                                                               | 32–33       | V2      | Cites tool outputs, no invented metrics, no mutations, fails safely                                                                                                                         | Planned                                    |
+| M14 | Final security, deployment (Vercel/Supabase, owner-approved), browser QA; case study, video, recruiter package; tag v2                                                                                                    | 34–35       | V2      | Week-5 gate: release only verified capabilities                                                                                                                                             | Planned                                    |
+| V3  | Contextual bandit; advanced policy experiments; multi-merchant admin; APMs (bank transfer, mobile money, stablecoins); risk/chargeback economics; interchange-plus and contracts; scaling research                        | —           | V3      | Prerequisites + tests specified before work starts                                                                                                                                          | Backlog                                    |
 
 ## Commit sequence (spec §27)
 
@@ -598,3 +598,129 @@ testing until later.
    merchant-API idempotency (key + request hash, 409 on conflict), correlation IDs and
    structured errors. Routing is the static preference with no failover until M5.
 5. OpenAPI conformance test; integration tests against an isolated test database.
+
+## M8 plan (approved 2026-12-10 as drafted)
+
+Spec §18 (experiment lab), §21 screen 6, §22–23 (security, release gate), §25 day 21, §27.
+Goal: **actual, reproducible strategy comparisons** with uncertainty and negative results kept,
+then a release-ready V1. Proposed as two gates, like M7.
+
+### What exists and what is missing
+
+- **Reusable:** populate already drives the real service on a virtual clock with per-run
+  isolation, the scenario library already has outages, degradation, latency, capacity and
+  drift, pricing agreements are time-versioned, and the metric functions exist.
+- **Gap 1, common outcomes:** hidden outcome draws are keyed by `payment_id`, which is random,
+  so two arms would face **different** potential outcomes. A fair comparison needs every arm to
+  meet the same issuer, network and processor outcomes for the same request (common random
+  numbers).
+- **Gap 2, speed:** populate through Postgres took 522.8 s for 20,000 payments. Five arms ×
+  several seeds × 100k cannot run that way.
+
+### M8a — experiment engine, CLI, reference results (gate 1)
+
+1. **Outcome key, hidden side only.** The experiment runner binds each payment to its
+   population request id (`req_…`), the same way M7b binds scenarios. The hidden world keys its
+   draws on that id. The router never sees it. Unbound payments keep today's keying, so M1–M7
+   reproducibility is unchanged. Test: the same request gets the same potential outcome under
+   every arm, and the router's inputs contain no hidden field.
+2. **Arm runner.** Each arm gets a fresh in-memory store, its own breaker, round-robin and health
+   state, and the same population, scenario, pricing, virtual clock and seed. It runs the real
+   `PaymentService`: routing, retry, recovery, webhooks, captures. Arms run one after another;
+   no draw depends on execution order.
+3. **Experiment definition** (versioned, hashed). It fixes:
+   - population (dataset id + hash, size, slice), seeds, scenario;
+   - pricing book version (optionally a timed change), arms (strategy + retry + breaker
+     on/off), margin;
+   - software version (git commit), model version.
+4. **Results:** per arm, the central metrics:
+   - first and eventual authorization, captured volume, fees;
+   - contribution per 1,000 requests, latency P50/P95;
+   - unknown and pending outcomes, duplicate indicators.
+5. **Comparisons:** paired difference against the baseline arm on the same seed. Across seeds:
+   mean, 95% t-interval and the per-seed values. With one seed, no interval is claimed. The
+   method is written into every manifest.
+6. **Storage (migration 7):**
+   - `experiments` (definition, hash, status, manifest), `experiment_arms` (summary metrics) and
+     `experiment_results` (paired differences);
+   - runs of kind `experiment` (already allowed) link them;
+   - per-payment rows stay in memory; optional export of one arm's payments to CSV for audit;
+   - append-only after completion, like runs.
+7. **CLI:** `npm run experiment -- --scenario baseline --seeds 1,2,3 --size 100000`. It prints the
+   manifest and writes `docs/reports/experiments/<id>.md` plus JSON and CSV.
+8. **Scenarios in M8 (spec A–F):**
+
+   | Spec | Experiment                                                                                                           | M8 coverage                                                                                                      |
+   | ---- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+   | A    | static (failover), round robin, least cost, highest approval, expected contribution; no-failover baseline separately | Full                                                                                                             |
+   | B    | outage: no failover vs failover vs failover + breaker; regional and all-provider incidents                           | Full (existing scenarios + breaker on/off arm)                                                                   |
+   | C    | pricing change: fee increase / FX surcharge mid-run, new pricing version                                             | Full (time-versioned agreement)                                                                                  |
+   | D    | drift: frozen estimates vs adaptive exploration                                                                      | **Frozen arm only.** Adaptive and exploration arrive in M10; the drift result is reported as "no adaptation yet" |
+   | E    | retry: none vs safe retry vs naive comparator                                                                        | Full. The naive retry exists **only inside the experiment runner**, never reachable from the API                 |
+   | F    | sparse markets: raw averages vs smoothed hierarchy vs ML                                                             | Raw vs smoothed. ML arrives in M9                                                                                |
+
+   The losing cases stay in (identical approval with lower cost, hidden common failure,
+   restricted currency, reverse drift), so RailIQ can lose and that is reported.
+
+9. **Reference runs**, committed as reports with manifests. First I measure memory-run
+   throughput, then pick sizes. Target: A at 100k × 3 seeds; B, C, E, F at 20k × 3 seeds; D at
+   20k × 3 seeds (drift and reverse drift). If 100k is too slow I report the actual size and
+   time; nothing is extrapolated.
+10. **Gate M8a:**
+    - same definition + seed + commit gives identical populations and identical metrics (tested);
+    - arms isolated (tested);
+    - hidden state unreachable by the router (static boundary + runtime test);
+    - arm totals reconcile with the central metrics;
+    - every reference run exists with a manifest, including negative results.
+
+### M8b — experiment lab screen, security/QA, release (gate 2)
+
+1. **API:**
+   - `POST /experiments` (analyst+, bounded: ≤ 5,000 requests, ≤ 3 seeds, one job per
+     workspace, rate-limited);
+   - `GET /experiments`, `GET /experiments/{id}` (status, progress, results, manifest);
+   - `POST /experiments/{id}/cancel`, plus CSV/JSON downloads.
+   - The job runs in the server's background worker. A restart marks running jobs `failed`;
+     they are never silently resumed.
+2. **Experiments screen:**
+   - pick a scenario, size, seeds, arms and pricing; then progress, cancellation, and error and
+     empty states;
+   - results: a chart and table per arm, paired differences with intervals, the assumptions and
+     the manifest;
+   - reference runs listed separately and labelled "precomputed, reproducible with this
+     command";
+   - "authorization uplift" and "contribution uplift" shown separately.
+3. **Overview:** incremental contribution and the north-star metric become available, computed
+   only from a completed experiment and labelled with its id. They stay "unavailable" when
+   there is none.
+4. **Simulation controls:** drift and fee-change move from "unavailable" to experiment-only arms.
+   Live drift stays off.
+5. **Security/QA pass (spec §22–23):**
+   - secret scan of the repo and build output, plus `npm audit` and lockfile review;
+   - an isolation test sweep (merchant, environment, run, experiment);
+   - log redaction check;
+   - rate and size limits tested;
+   - the production-gaps document.
+6. **Playwright:** run a small experiment end to end, cancel one, check viewer refusal, open a
+   reference run.
+7. **Release docs:** test report with real counts, `docs/LIMITATIONS.md`, release notes, a README
+   demo walkthrough and the three-minute demo script (§27, with real numbers only).
+8. **Tag:** a local annotated tag `v1.0.0`, only with your go-ahead at the gate. No push and no
+   publishing (no remote is configured; anything public needs your explicit authorization).
+9. **Gate M8b:** the lab runs real bounded experiments through the API; reference results are
+   reproducible from their manifests; all suites pass; the security checklist has evidence; V1
+   limitations are written down.
+
+### Decisions for approval
+
+- **A. Two gates** (M8a engine and results; M8b lab, QA and release). Alternative: one gate.
+- **B. In-memory arms, results in Postgres.** Alternative: every arm through Postgres
+  (≈ 26 s per 1,000 payments today, too slow for 100k × arms × seeds).
+- **C. Common random numbers** via a hidden-side request key (outcomes depend on the request,
+  not on which arm ran it).
+- **D. Scope:** A, B, C and E in full; D frozen-only (adaptive in M10); F raw vs smoothed (ML in
+  M9).
+- **E. Statistics:** paired differences per seed against a named baseline; mean with a 95%
+  t-interval over seeds (3 by default); per-seed values always shown.
+- **F. Tag `v1.0.0` locally** at the M8b gate only on your go-ahead; nothing is pushed or
+  published.

@@ -71,7 +71,8 @@ async function seedPostgres(
     await sql`truncate merchants, api_keys, customers, credentials, payments, payment_attempts,
       payment_events, captures, operations, audit_logs, routing_decisions, routing_policies,
       unresolved_operations, idempotency_guard_events, provider_events, webhook_rejections,
-      circuit_breaker_events, health_windows, runs, app_users restart identity cascade`;
+      circuit_breaker_events, health_windows, runs, app_users, experiments, experiment_arms
+      restart identity cascade`;
     for (const m of [NOVA, OTHER]) {
       await sql`insert into merchants (merchant_id, name, margin_bps, config_version)
         values (${m.merchant_id}, ${m.merchant_id}, 3000, 'test')`;

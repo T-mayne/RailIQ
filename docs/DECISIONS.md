@@ -629,3 +629,64 @@ processor answers.
 in Playwright). A regression test proves another run's transition is excluded. This is the same
 principle as the M7a fix: each run has its own clock, so each run sees only its own operational
 history.
+
+## ADR-041 Common random numbers through shared request ids (2026-12-10, accepted)
+
+**Context.** M8 decision C asks that every experiment arm meet the same potential outcomes for
+the same synthetic request. The approved plan proposed a new hidden-side binding from payment to
+request. While implementing it I found a simpler route with the same effect.
+
+- **Existing keying:** every hidden draw is keyed by `(scenario seed, label, payment_id[,
+provider])`: shared issuer condition, route outcome, technical error, latency,
+  authentication.
+- **Existing ids:** populate already assigns each payment the id of its population request.
+
+**Decision.**
+
+- **Shared ids:** each arm runs in its **own** in-memory store and simulated world, and its
+  payments reuse the population's request ids (`pay_exp_<population>_<n>`). The same request
+  therefore faces the same hidden draws under every arm, which is exactly common random numbers.
+  Nothing hidden reaches the router: it already sees the payment id today, and outcomes derive
+  from a keyed hash it cannot evaluate.
+- **Naive resubmission (experiment E):** the naive comparator resubmits a failed request as a
+  **new** payment. A simulator-only link (`linkResubmission(new, original)`) makes the new
+  payment share the original's persistent issuer condition (insufficient funds, suspected fraud,
+  blocked card). Route outcomes, technical errors and latency stay fresh draws for the new
+  payment. This assumption is written into the experiment manifest.
+- **Unchanged default:** unlinked payments behave exactly as before, so M1–M7 reproducibility
+  is unchanged.
+
+**Consequence.** No change to routing code. A test proves that the same request gets the same
+shared condition and route outcome in two arms with different strategies.
+
+## ADR-042 Experiment runner, storage and pre-registered definitions (2026-12-10, accepted)
+
+**Decision.**
+
+- **In-memory arms (M8 decision B):** each arm × seed runs the real payment service on a fresh
+  `MemoryPaymentStore`, simulated world, breaker set and virtual clock, through the same traffic
+  driver as `npm run populate` (`scripts/traffic.ts`). Only results are stored.
+- **Storage (migration 7):**
+  - `experiments`: definition, SHA-256, status, manifest, paired comparisons;
+  - `experiment_arms`: per arm × seed metrics, population hash, wall time.
+  - A row is written as `running`, arms are appended as they finish, and the experiment leaves
+    `running` exactly once (`completed`, `failed` or `cancelled`). Afterwards it is immutable and
+    never deleted, so failed, cancelled and negative results stay on record.
+  - The same definition is stored once; its id is `exp_<key>_<hash12>`.
+- **Manifest:** git commit, a dirty flag, and a SHA-256 over every `.ts` file in `lib/`,
+  `simulator/` and `scripts/` (so results from uncommitted code are still identifiable); model,
+  latency model, scenario, pricing, registry, breaker, FX and world versions; population hashes
+  per seed; the method text.
+- **Pre-registration:** the reference definitions (`lib/experiments/catalog.ts`) fix each
+  question, arm set and caveat before any result exists. A definition added after seeing a result
+  must say so in its caveats. A null or negative result is reported, never re-run with a changed
+  definition until it "works".
+- **Performance fix needed for this:** the in-memory store and simulator scanned whole
+  collections on hot paths (operations by id, attempts by provider key, pending webhooks, events
+  by reference, first decisions, outbox), which made a run quadratic. 30k payments took 36.5 s per
+  arm before the fix. After adding secondary indexes that hold the same objects, and an
+  incremental outbox pull, it took 8.1 s; a 100k arm took ≈ 35 s and peaked at ≈ 2.0 GB.
+  Semantics are unchanged (all 339 tests pass).
+
+**Not stored:** experiment payments themselves. An arm can be replayed exactly from its manifest
+when a per-payment trace is needed.

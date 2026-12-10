@@ -39,6 +39,7 @@
     "health": "tsx scripts/health.ts",
     "events": "tsx scripts/events.ts",
     "demo:outage": "tsx scripts/outage-demo.ts",
+    "experiment": "tsx scripts/experiment.ts",
     "populate": "tsx scripts/populate.ts"
   },
   "dependencies": {

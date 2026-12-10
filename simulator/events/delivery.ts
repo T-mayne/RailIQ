@@ -77,9 +77,9 @@ export class EventDeliveryChannel {
 
   /** Pull new outbox events and schedule their deliveries. */
   schedule(): void {
-    const events = this.processor.events();
-    for (const event of events.slice(this.cursor)) this.scheduleEvent(event);
-    this.cursor = events.length;
+    const fresh = this.processor.eventsSince(this.cursor);
+    for (const event of fresh) this.scheduleEvent(event);
+    this.cursor += fresh.length;
   }
 
   /** Return (and remove) deliveries due at or before now, in delivery-time order. */

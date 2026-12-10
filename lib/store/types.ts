@@ -74,6 +74,35 @@ export interface RunRow extends Scope {
   completed_at: string | null;
 }
 
+/** M8: a stored experiment (definition, status, manifest, paired comparisons). */
+export type ExperimentStatus = "running" | "completed" | "failed" | "cancelled";
+export interface ExperimentRow extends Scope {
+  experiment_id: string;
+  experiment_key: string;
+  kind: "reference" | "lab";
+  title: string;
+  definition: Record<string, unknown>;
+  definition_sha256: string;
+  status: ExperimentStatus;
+  manifest: Record<string, unknown>;
+  comparisons: unknown[];
+  error: string | null;
+  created_by: string;
+  created_at: string;
+  completed_at: string | null;
+}
+/** One arm's metrics for one seed (append-only). */
+export interface ExperimentArmRow {
+  experiment_id: string;
+  arm_id: string;
+  seed: number;
+  label: string;
+  population_sha256: string;
+  metrics: Record<string, unknown>;
+  http: Record<string, number>;
+  wall_ms: number;
+}
+
 export type Role = "viewer" | "analyst" | "admin";
 export interface UserRow extends Scope {
   user_id: string;
@@ -479,6 +508,23 @@ export interface PaymentStore {
   completeRun(runId: string, manifest: Record<string, unknown>, at: string): Promise<void>;
   listRuns(scope: Scope): Promise<RunRow[]>;
   getRun(scope: Scope, runId: string): Promise<RunRow | null>;
+  // ---- M8 experiments ----
+  insertExperiment(row: ExperimentRow): Promise<void>;
+  insertExperimentArm(row: ExperimentArmRow): Promise<void>;
+  /** Leave 'running' exactly once; afterwards the experiment is immutable. */
+  finishExperiment(
+    experimentId: string,
+    result: {
+      status: Exclude<ExperimentStatus, "running">;
+      manifest: Record<string, unknown>;
+      comparisons: unknown[];
+      error: string | null;
+    },
+    at: string,
+  ): Promise<void>;
+  getExperiment(scope: Scope, experimentId: string): Promise<ExperimentRow | null>;
+  listExperiments(scope: Scope, limit: number): Promise<ExperimentRow[]>;
+  listExperimentArms(scope: Scope, experimentId: string): Promise<ExperimentArmRow[]>;
   insertUser(row: UserRow): Promise<void>;
   getUser(userId: string): Promise<UserRow | null>;
   listUsers(scope: Scope): Promise<UserRow[]>;

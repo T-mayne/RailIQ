@@ -30,6 +30,20 @@ export type SharedCondition = keyof typeof SHARED_CONDITION_MIX | "card_blocked"
 
 export class HiddenWorld {
   private readonly credentials = new Map<string, SyntheticCredential>();
+  /** M8 (ADR-041): resubmitted payment id -> original request's id, for issuer state only. */
+  private readonly issuerKeyOf = new Map<string, string>();
+
+  /**
+   * Evaluator/experiment-runner only: a resubmission of the same purchase as a NEW payment
+   * shares the original's persistent issuer condition (funds, fraud flag, blocked card).
+   * Route outcomes, technical errors and latency remain fresh draws for the new payment.
+   */
+  linkResubmission(newPaymentId: string, originalPaymentId: string): void {
+    this.issuerKeyOf.set(
+      newPaymentId,
+      this.issuerKeyOf.get(originalPaymentId) ?? originalPaymentId,
+    );
+  }
 
   constructor(
     readonly scenario: Scenario,
@@ -106,7 +120,11 @@ export class HiddenWorld {
     // P(blocked) + (1 − P(blocked))·q' = q  ⇒  q' = (q − b)/(1 − b).
     const q = this.sharedDeclineProbability(credential, amountMinor, currency, at);
     const qPrime = Math.max(0, (q - BLOCKED_CREDENTIAL_RATE) / (1 - BLOCKED_CREDENTIAL_RATE));
-    const rng = rngFor(this.scenario.seed, "shared_condition", paymentId);
+    const rng = rngFor(
+      this.scenario.seed,
+      "shared_condition",
+      this.issuerKeyOf.get(paymentId) ?? paymentId,
+    );
     if (!rng.chance(qPrime)) return null;
     return rng.weighted(SHARED_CONDITION_MIX);
   }

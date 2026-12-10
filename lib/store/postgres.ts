@@ -28,6 +28,8 @@ import {
   type UserRow,
   type Scope,
   type TransitionInput,
+  type ExperimentArmRow,
+  type ExperimentRow,
 } from "./types.ts";
 import { MAX_FACTS, toFact, type FactQuery, type PaymentFact } from "../analytics/facts.ts";
 
@@ -62,6 +64,26 @@ function toPayment(r: Row): PaymentRow {
     run_id: (r.run_id as string | null) ?? null,
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
+  };
+}
+
+function toExperiment(r: Row): ExperimentRow {
+  return {
+    experiment_id: r.experiment_id as string,
+    merchant_id: r.merchant_id as string,
+    environment: r.environment as ExperimentRow["environment"],
+    experiment_key: r.experiment_key as string,
+    kind: r.kind as ExperimentRow["kind"],
+    title: r.title as string,
+    definition: r.definition as Record<string, unknown>,
+    definition_sha256: r.definition_sha256 as string,
+    status: r.status as ExperimentRow["status"],
+    manifest: r.manifest as Record<string, unknown>,
+    comparisons: r.comparisons as unknown[],
+    error: (r.error as string | null) ?? null,
+    created_by: r.created_by as string,
+    created_at: iso(r.created_at),
+    completed_at: r.completed_at ? iso(r.completed_at) : null,
   };
 }
 
@@ -935,6 +957,72 @@ export class PostgresPaymentStore implements PaymentStore {
     const [r] = await this.sql`select * from runs where run_id = ${runId}
       and merchant_id = ${scope.merchant_id} and environment = ${scope.environment}`;
     return r ? toRun(r) : null;
+  }
+
+  async insertExperiment(row: ExperimentRow): Promise<void> {
+    await this.sql`insert into experiments (experiment_id, merchant_id, environment, experiment_key,
+        kind, title, definition, definition_sha256, status, manifest, comparisons, error, created_by,
+        created_at, completed_at)
+      values (${row.experiment_id}, ${row.merchant_id}, ${row.environment}, ${row.experiment_key},
+        ${row.kind}, ${row.title}, ${this.sql.json(row.definition as never)}, ${row.definition_sha256},
+        ${row.status}, ${this.sql.json(row.manifest as never)}, ${this.sql.json(row.comparisons as never)},
+        ${row.error}, ${row.created_by}, ${row.created_at}, ${row.completed_at})`;
+  }
+
+  async insertExperimentArm(row: ExperimentArmRow): Promise<void> {
+    await this
+      .sql`insert into experiment_arms (experiment_id, arm_id, seed, label, population_sha256,
+        metrics, http, wall_ms)
+      values (${row.experiment_id}, ${row.arm_id}, ${row.seed}, ${row.label}, ${row.population_sha256},
+        ${this.sql.json(row.metrics as never)}, ${this.sql.json(row.http as never)}, ${row.wall_ms})`;
+  }
+
+  async finishExperiment(
+    experimentId: string,
+    result: {
+      status: Exclude<ExperimentRow["status"], "running">;
+      manifest: Record<string, unknown>;
+      comparisons: unknown[];
+      error: string | null;
+    },
+    at: string,
+  ): Promise<void> {
+    const r = await this.sql`update experiments set status = ${result.status},
+        manifest = ${this.sql.json(result.manifest as never)},
+        comparisons = ${this.sql.json(result.comparisons as never)}, error = ${result.error},
+        completed_at = ${at}
+      where experiment_id = ${experimentId} and status = 'running'`;
+    if (!r.count) throw new Error("a finished experiment is immutable");
+  }
+
+  async getExperiment(scope: Scope, experimentId: string): Promise<ExperimentRow | null> {
+    const [r] = await this.sql`select * from experiments where experiment_id = ${experimentId}
+      and merchant_id = ${scope.merchant_id} and environment = ${scope.environment}`;
+    return r ? toExperiment(r) : null;
+  }
+
+  async listExperiments(scope: Scope, limit: number): Promise<ExperimentRow[]> {
+    const rows = await this.sql`select * from experiments where merchant_id = ${scope.merchant_id}
+      and environment = ${scope.environment} order by created_at desc limit ${limit}`;
+    return rows.map(toExperiment);
+  }
+
+  async listExperimentArms(scope: Scope, experimentId: string): Promise<ExperimentArmRow[]> {
+    const rows = await this
+      .sql`select a.* from experiment_arms a join experiments e using (experiment_id)
+      where a.experiment_id = ${experimentId} and e.merchant_id = ${scope.merchant_id}
+        and e.environment = ${scope.environment}
+      order by a.seed, a.arm_id`;
+    return rows.map((r) => ({
+      experiment_id: r.experiment_id as string,
+      arm_id: r.arm_id as string,
+      seed: Number(r.seed),
+      label: r.label as string,
+      population_sha256: r.population_sha256 as string,
+      metrics: r.metrics as Record<string, unknown>,
+      http: r.http as Record<string, number>,
+      wall_ms: Number(r.wall_ms),
+    }));
   }
 
   async insertUser(row: UserRow): Promise<void> {

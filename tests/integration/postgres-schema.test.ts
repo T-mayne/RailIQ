@@ -283,6 +283,42 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
     );
   });
 
+  it("M8: experiments leave 'running' once, then are immutable; arms append-only; never deleted", async () => {
+    const sha = "a".repeat(64);
+    await sql`insert into experiments (experiment_id, merchant_id, environment, experiment_key, kind,
+        title, definition, definition_sha256, status, created_by, created_at)
+      values ('exp_schema_test', 'merchant_nova', 'simulation', 'schema', 'reference', 't', '{}',
+        ${sha}, 'running', 'test', now())`;
+    await sql`insert into experiment_arms (experiment_id, arm_id, seed, label, population_sha256, metrics, wall_ms)
+      values ('exp_schema_test', 'arm_a', 1, 'a', ${sha}, '{}', 5)`;
+    await rejects(sql`update experiment_arms set wall_ms = 6`, /append-only/);
+    await rejects(sql`delete from experiment_arms`, /append-only/);
+    await rejects(
+      sql`update experiments set title = 'changed' where experiment_id = 'exp_schema_test'`,
+      /immutable/,
+    );
+    await rejects(
+      sql`update experiments set status = 'completed' where experiment_id = 'exp_schema_test'`,
+      /check/,
+    ); // completed needs completed_at
+    await sql`update experiments set status = 'completed', completed_at = now()
+      where experiment_id = 'exp_schema_test'`;
+    await rejects(
+      sql`update experiments set error = 'x' where experiment_id = 'exp_schema_test'`,
+      /immutable/,
+    );
+    await rejects(
+      sql`delete from experiments where experiment_id = 'exp_schema_test'`,
+      /never deleted/,
+    );
+    await rejects(
+      sql`insert into experiments (experiment_id, merchant_id, environment, experiment_key, kind,
+          title, definition, definition_sha256, status, created_by, created_at)
+        values ('exp_bad', 'merchant_nova', 'simulation', 'k', 'mystery', 't', '{}', ${sha}, 'running', 't', now())`,
+      /check/,
+    );
+  });
+
   it("M6: a payment that failed with no attempt frees its order_id; executed payments still block it", async () => {
     const ins = (id: string, status: string) => sql`insert into payments (payment_id, merchant_id,
         environment, order_id, credential_id, amount_minor, currency, capture_method, status,
@@ -346,7 +382,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
              has_table_privilege('authenticated', c.oid, 'select') auth_select
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r'`;
-    expect(rows.length).toBe(25);
+    expect(rows.length).toBe(27); // M8: + experiments, experiment_arms
     for (const r of rows)
       expect(r).toMatchObject({ relrowsecurity: true, anon_select: false, auth_select: false });
   });

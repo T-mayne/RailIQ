@@ -14,7 +14,6 @@ import { BREAKER_V1 } from "../lib/health/breaker.ts";
 import { HealthMonitor } from "../lib/health/monitor.ts";
 import type { ProviderId } from "../lib/payments/types.ts";
 import { PRICING_BOOK_V1 } from "../lib/pricing/agreements.ts";
-import { rngFor } from "../lib/random/seeded.ts";
 import type { PaymentStore, RunRow, Scope } from "../lib/store/types.ts";
 import { generatePopulation } from "../simulator/generators/population.ts";
 import {
@@ -23,6 +22,7 @@ import {
   localWorldPopulation,
 } from "../simulator/runtime/local-world.ts";
 import { SCENARIOS } from "../simulator/scenarios/library.ts";
+import { driveTraffic } from "./traffic.ts";
 
 export interface PopulateOptions {
   store: PaymentStore;
@@ -134,74 +134,20 @@ export async function populate(o: PopulateOptions) {
   };
   await o.store.insertRun(run);
 
-  const call = (method: string, path: string, body: unknown, idem: string) =>
-    service.handle(
-      new Request(`http://populate/api/v1${path}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${o.apiKey}`,
-          "content-type": "application/json",
-          "idempotency-key": idem,
-        },
-        body: JSON.stringify(body),
-      }),
-    );
-  const pump = async () => {
-    for (const env of sim.deliverDue())
-      await service.handle(
-        new Request(`http://populate/api/v1/webhooks/providers/${env.provider_id}`, {
-          method: "POST",
-          headers: env.headers,
-          body: env.raw_body,
-        }),
-      );
-    await service.tick();
-  };
-
-  const http: Record<string, number> = {};
-  let nextPump = Date.parse(clock.now().toISOString()) + 10_000;
-  let done = 0;
-  for (const r of requests) {
-    while (nextPump <= Date.parse(r.created_at)) {
-      clock.advanceTo(new Date(nextPump).toISOString());
-      await pump();
-      nextPump += 10_000;
-    }
-    clock.advanceTo(r.created_at);
-    const res = await call(
-      "POST",
-      "/payments",
-      {
-        order_id: `order_${r.payment_id}`,
-        amount_minor: r.amount_minor,
-        currency: r.currency,
-        credential_id: r.credential_id,
-      },
-      `idem_${r.payment_id}`,
-    );
-    http[res.status] = (http[res.status] ?? 0) + 1;
-    const body = (await res.json()) as { id?: string; status?: string };
-    const rng = rngFor(o.seed, "populate_followup", r.payment_id);
-    if (body.status === "requires_action" && rng.chance(o.authentication_completion)) {
-      const ok = rng.chance(0.85);
-      await call(
-        "POST",
-        `/payments/${body.id}/authentication`,
-        { simulated_result: ok ? "succeeded" : "failed" },
-        `auth_${r.payment_id}`,
-      );
-    }
-    const now = await o.store.getPayment(o.scope, r.payment_id);
-    if (now?.status === "authorized" && rng.chance(o.capture_share)) {
-      await call("POST", `/payments/${r.payment_id}/capture`, {}, `cap_${r.payment_id}`);
-    }
-    if (++done % 2_000 === 0) o.log?.(`${done}/${requests.length} payments`);
-  }
-  for (let i = 0; i < 180; i++) {
-    clock.advance(10_000);
-    await pump();
-  }
-  const finishedAt = clock.now().toISOString();
+  const { http, finished_at: finishedAt } = await driveTraffic({
+    service,
+    sim,
+    clock,
+    store: o.store,
+    scope: o.scope,
+    apiKey: o.apiKey,
+    requests,
+    seed: o.seed,
+    capture_share: o.capture_share,
+    authentication_completion: o.authentication_completion,
+    followupLabel: "populate_followup",
+    ...(o.log ? { log: o.log } : {}),
+  });
   await o.store.completeRun(runId, { ...run.manifest, http, finished_at: finishedAt }, finishedAt);
   return {
     run_id: runId,

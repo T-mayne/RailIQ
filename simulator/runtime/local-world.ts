@@ -73,6 +73,8 @@ export interface LocalSimulation {
   /** M7b: inject into ONE payment's first authorization (whichever processor is chosen). */
   bindPaymentInjection(paymentId: string, injection: Injection): void;
   activeWindows(): ConditionWindow[];
+  /** M8 experiment runner only (ADR-041): a resubmission shares the original's issuer state. */
+  linkResubmission(newPaymentId: string, originalPaymentId: string): void;
   /** Webhook deliveries due now (delays, duplicates, reordering as configured). */
   deliverDue(): DeliveryEnvelope[];
 }
@@ -149,6 +151,7 @@ export function localSimulation(
     armFault: (provider, injection) => faults.push({ provider, injection }),
     bindPaymentInjection: (paymentId, injection) => paymentFaults.set(paymentId, injection),
     pendingFaults: () => faults.length,
+    linkResubmission: (newId, originalId) => world.linkResubmission(newId, originalId),
     completeAuthentication: (p, id, succeed) => processors[p].completeAuthentication(id, succeed),
   };
 }
