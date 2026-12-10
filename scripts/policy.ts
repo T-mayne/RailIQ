@@ -15,7 +15,13 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { NOVACOMMERCE_V1 } from "../lib/config/merchant.ts";
 import { CAPABILITY_REGISTRY_V1 } from "../lib/eligibility/registry.ts";
-import { policyIdFor, validatePolicy, type RoutingPolicyRow } from "../lib/policies/policy.ts";
+import type { RoutingPolicyRow } from "../lib/policies/policy.ts";
+import {
+  activatePolicyVersion,
+  createPolicyDraft,
+  PolicyError,
+  rollbackPolicy,
+} from "../lib/policies/service.ts";
 import { PostgresPaymentStore } from "../lib/store/postgres.ts";
 import type { Scope } from "../lib/store/types.ts";
 import { readEnvLocal } from "./env-local.ts";
@@ -42,27 +48,6 @@ const show = (p: RoutingPolicyRow) =>
   (p.processor_rules.length ? ` rules=${JSON.stringify(p.processor_rules)}` : "") +
   (p.based_on ? ` based_on=${p.based_on}` : "");
 
-async function create(input: unknown, based_on: string | null): Promise<RoutingPolicyRow> {
-  const { policy, problems } = validatePolicy(input, CAPABILITY_REGISTRY_V1);
-  if (!policy) throw new Error(`Invalid policy:\n  - ${problems.join("\n  - ")}`);
-  const version = Math.max(0, ...(await store.listPolicies(scope)).map((p) => p.version)) + 1;
-  const row: RoutingPolicyRow = {
-    ...policy,
-    ...scope,
-    policy_id: policyIdFor(scope, version),
-    version,
-    status: "draft",
-    based_on,
-    created_by: values.actor!,
-    created_at: now(),
-    activated_by: null,
-    activated_at: null,
-    archived_at: null,
-  };
-  await store.insertPolicy(row);
-  return row;
-}
-
 try {
   const cmd = positionals[0];
   if (cmd === "list") {
@@ -71,7 +56,10 @@ try {
       console.log("No policies; the built-in default (expected_contribution, retry 1) applies.");
     for (const p of all) console.log(show(p));
   } else if (cmd === "create") {
-    const row = await create(
+    const row = await createPolicyDraft(
+      store,
+      CAPABILITY_REGISTRY_V1,
+      scope,
       {
         strategy: values.strategy,
         retry_budget: values.retry === undefined ? undefined : Number(values.retry),
@@ -82,34 +70,28 @@ try {
         processor_rules: values.rules ? JSON.parse(readFileSync(values.rules, "utf8")) : [],
         notes: values.notes ?? null,
       },
-      null,
+      values.actor!,
+      now(),
     );
     console.log(
       `created ${show(row)}\nactivate with: npm run policy -- activate --id ${row.policy_id}`,
     );
   } else if (cmd === "activate") {
     if (!values.id) throw new Error("--id required");
-    const { archived } = await store.activatePolicy(scope, values.id, values.actor!, now());
+    const { archived } = await activatePolicyVersion(store, scope, values.id, values.actor!, now());
     console.log(`activated ${values.id}${archived ? ` (archived ${archived})` : ""}`);
   } else if (cmd === "rollback") {
     if (!values.to) throw new Error("--to required");
-    const src = await store.getPolicy(scope, values.to);
-    if (!src) throw new Error(`No policy ${values.to}`);
-    const { strategy, margin_bps, allowed_processors, processor_rules, retry_budget } = src;
-    const row = await create(
-      {
-        strategy,
-        margin_bps,
-        allowed_processors,
-        processor_rules,
-        retry_budget,
-        notes: `rollback to ${src.policy_id}`,
-      },
-      src.policy_id,
+    const r = await rollbackPolicy(
+      store,
+      CAPABILITY_REGISTRY_V1,
+      scope,
+      values.to,
+      values.actor!,
+      now(),
     );
-    const { archived } = await store.activatePolicy(scope, row.policy_id, values.actor!, now());
     console.log(
-      `rolled back: activated ${row.policy_id} (copy of ${src.policy_id})${archived ? `, archived ${archived}` : ""}`,
+      `rolled back: activated ${r.activated} (copy of ${r.copy_of})${r.archived ? `, archived ${r.archived}` : ""}`,
     );
   } else {
     throw new Error(
@@ -118,6 +100,8 @@ try {
   }
 } catch (e) {
   console.error(e instanceof Error ? e.message : e);
+  if (e instanceof PolicyError && e.problems.length)
+    console.error(`  - ${e.problems.join("\n  - ")}`);
   process.exitCode = 1;
 } finally {
   await store.close();

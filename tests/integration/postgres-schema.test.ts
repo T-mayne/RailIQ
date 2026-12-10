@@ -227,6 +227,62 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
     );
   });
 
+  it("M7: runs are immutable once completed and never deleted; users have a valid role; payments reference a run", async () => {
+    await sql`insert into runs (run_id, merchant_id, environment, kind, label, created_at)
+      values ('run_schema_test', 'merchant_nova', 'simulation', 'populate', 'schema', now())`;
+    await sql`update runs set manifest = '{"done": true}', completed_at = now() where run_id = 'run_schema_test'`;
+    await rejects(
+      sql`update runs set manifest = '{}' where run_id = 'run_schema_test'`,
+      /immutable/,
+    );
+    await rejects(sql`update runs set label = 'x' where run_id = 'run_schema_test'`, /immutable/);
+    await rejects(sql`delete from runs where run_id = 'run_schema_test'`, /never deleted/);
+    await rejects(
+      sql`insert into runs (run_id, merchant_id, environment, kind, label, created_at)
+        values ('run_bad', 'merchant_nova', 'simulation', 'mystery', 'x', now())`,
+      /check/,
+    );
+    await rejects(
+      sql`insert into app_users (user_id, merchant_id, environment, display_name, role, created_at)
+        values ('usr_schema', 'merchant_nova', 'simulation', 'x', 'superuser', now())`,
+      /check/,
+    );
+    await rejects(
+      sql`insert into payments (payment_id, merchant_id, environment, order_id, credential_id,
+          amount_minor, currency, capture_method, status, policy_version, run_id, created_at, updated_at)
+        select 'pay_run_fk', 'merchant_nova', 'simulation', 'o_run_fk', credential_id, 100, 'USD',
+          'manual', 'routing', 'p', 'run_missing', now(), now() from credentials limit 1`,
+      /foreign key/,
+    );
+  });
+
+  it("M7b: audit entries carry a valid merchant/environment scope and stay append-only; breaker events reference a run", async () => {
+    await sql`insert into audit_logs (actor, action, entity, merchant_id, environment)
+      values ('usr_test', 'probe.scoped', 'x', 'merchant_nova', 'simulation')`;
+    await rejects(
+      sql`update audit_logs set actor = 'someone_else' where action = 'probe.scoped'`,
+      /append-only/,
+    );
+    await rejects(sql`delete from audit_logs where action = 'probe.scoped'`, /append-only/);
+    await rejects(
+      sql`insert into audit_logs (actor, action, entity, merchant_id, environment)
+        values ('usr_test', 'probe', 'x', 'merchant_nova', 'production')`,
+      /check/,
+    );
+    await rejects(
+      sql`insert into audit_logs (actor, action, entity, merchant_id, environment)
+        values ('usr_test', 'probe', 'x', 'merchant_missing', 'simulation')`,
+      /foreign key/,
+    );
+    await rejects(
+      sql`insert into circuit_breaker_events (event_id, processor_id, account_id, region, scope,
+          config_version, from_state, to_state, reason, window_counts, cooldown_ms, occurred_at, run_id)
+        values ('brk_schema_m7b', 'psp_a', 'acct_nova_psp_a', 'NA', 's', 'breaker.v1', 'closed', 'open',
+          'r', '{}', 1000, now(), 'run_missing')`,
+      /foreign key/,
+    );
+  });
+
   it("M6: a payment that failed with no attempt frees its order_id; executed payments still block it", async () => {
     const ins = (id: string, status: string) => sql`insert into payments (payment_id, merchant_id,
         environment, order_id, credential_id, amount_minor, currency, capture_method, status,
@@ -290,7 +346,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
              has_table_privilege('authenticated', c.oid, 'select') auth_select
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r'`;
-    expect(rows.length).toBe(23);
+    expect(rows.length).toBe(25);
     for (const r of rows)
       expect(r).toMatchObject({ relrowsecurity: true, anon_select: false, auth_select: false });
   });

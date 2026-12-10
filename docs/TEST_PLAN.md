@@ -78,6 +78,27 @@ Live: `npm run smoke` adds a webhook-resolved lost response and a live PSP B out
 open → `health_blocked` → clear → probes → ramp). Scripted: `npm run demo:outage` →
 `docs/reports/OUTAGE_DEMO_M6.md`.
 
+### Added in M7a
+
+| Suite               | File                                        | What it proves                                                                                                                                                                                                                                                                                                                         |
+| ------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Analytics           | `tests/unit/analytics.test.ts`              | Hand-computed fixture for every metric (retries, not routed, no healthy route, unknown, partial capture, EUR); KPI numerators = drill-down sizes; segments sum to the whole; empty set gives nulls; Wilson bounds; ROI spec example ($542,000/month) and no double counting; session tokens (expiry, tamper, wrong secret); role table |
+| Read API (both DBs) | `tests/integration/analytics-api.test.ts`   | Summary ↔ drill-down list ↔ raw store rows; processor/region sums; pagination and CSV; trace with retry evidence and scope; query validation; sign-in cookie flags and /me; viewer refused on create/capture/cancel/authenticate, analyst allowed; missing or foreign Origin, tampered cookie, other merchant's admin isolated         |
+| Populate            | `tests/integration/populate.test.ts`        | Same arguments → identical facts and summary; every payment tagged with the run; manifest recorded; 0 duplicates; repeat refused                                                                                                                                                                                                       |
+| Schema (M7)         | `tests/integration/postgres-schema.test.ts` | Run immutability after completion, no delete, kind check; role check; run foreign key                                                                                                                                                                                                                                                  |
+
+### Added in M7b
+
+| Suite                | File                                        | What it proves                                                                                                                                                                                                                                                                                         |
+| -------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ops API (both DBs)   | `tests/integration/ops-api.test.ts`         | Processors view; only admin starts/clears conditions; an outage makes stored decisions record `health_blocked`; incident log shows only this run's transitions; policy draft/activate/rollback roles and audit; preview has no side effects; scenario binding; cross-merchant 404                      |
+| Analytics views      | `tests/unit/analytics.test.ts`              | Heatmap, latency histogram and fee breakdown reconcile with the processor totals                                                                                                                                                                                                                       |
+| Schema (M7b)         | `tests/integration/postgres-schema.test.ts` | Scoped audit rows stay append-only; environment check; merchant and breaker-event run foreign keys                                                                                                                                                                                                     |
+| Contract             | `tests/unit/openapi-conformance.test.ts`    | The eight M7b routes documented; every error code the ops API emits is in the contract                                                                                                                                                                                                                 |
+| Browser (Playwright) | `tests/e2e/console.spec.ts`                 | Each role: sign in → overview → drill down → trace; viewer mutations disabled and refused (403); analyst cannot activate or control; simulator scenario + capture + duplicate replay; admin outage via the console changes routing and is audited; skip link, keyboard navigation, every control named |
+
+Run: `npm run test:e2e` (builds, starts `next start` on port 3200 against the seeded dev DB).
+
 ## 2. Planned unit tests (by milestone)
 
 Pricing and surcharges, eligibility and incompatible credentials (M4); sparse estimates and

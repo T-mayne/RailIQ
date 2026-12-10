@@ -15,6 +15,7 @@ import {
   type ApiKeyRow,
   type AttemptPatch,
   type AttemptRow,
+  type AuditRow,
   type CaptureRow,
   type ClaimResult,
   type CredentialRow,
@@ -23,9 +24,12 @@ import {
   type PaymentRow,
   type PaymentStore,
   type RoutingDecisionRow,
+  type RunRow,
+  type UserRow,
   type Scope,
   type TransitionInput,
 } from "./types.ts";
+import { MAX_FACTS, toFact, type FactQuery, type PaymentFact } from "../analytics/facts.ts";
 
 type Sql = postgres.Sql;
 type Row = Record<string, unknown>;
@@ -55,8 +59,36 @@ function toPayment(r: Row): PaymentRow {
     failure_reason: (r.failure_reason as string | null) ?? null,
     amount_captured_minor: num(r.amount_captured_minor),
     policy_version: r.policy_version as string,
+    run_id: (r.run_id as string | null) ?? null,
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
+  };
+}
+
+function toRun(r: Row): RunRow {
+  return {
+    run_id: r.run_id as string,
+    merchant_id: r.merchant_id as string,
+    environment: r.environment as RunRow["environment"],
+    kind: r.kind as RunRow["kind"],
+    label: r.label as string,
+    scenario: (r.scenario as string | null) ?? null,
+    seed: (r.seed as string | null) ?? null,
+    manifest: (r.manifest as Record<string, unknown>) ?? {},
+    created_at: iso(r.created_at),
+    completed_at: r.completed_at ? iso(r.completed_at) : null,
+  };
+}
+
+function toUser(r: Row): UserRow {
+  return {
+    user_id: r.user_id as string,
+    merchant_id: r.merchant_id as string,
+    environment: r.environment as UserRow["environment"],
+    display_name: r.display_name as string,
+    role: r.role as UserRow["role"],
+    created_at: iso(r.created_at),
+    disabled_at: r.disabled_at ? iso(r.disabled_at) : null,
   };
 }
 
@@ -150,6 +182,7 @@ function toOperation(r: Row): OperationRow {
     lease_expires_at: isoOrNull(r.lease_expires_at),
     created_at: iso(r.created_at),
     completed_at: isoOrNull(r.completed_at),
+    run_id: (r.run_id as string | null) ?? null,
   };
 }
 
@@ -248,13 +281,27 @@ export class PostgresPaymentStore implements PaymentStore {
     return r ? (r as unknown as CredentialRow) : null;
   }
 
+  async listCredentials(
+    scope: Scope,
+    q: { status?: CredentialRow["status"]; limit: number },
+  ): Promise<CredentialRow[]> {
+    const rows = await this.sql`
+      select credential_id, customer_id, issuer_id, issuer_country, card_network, funding_type, token_type,
+             token_provider, status, compatible_providers, supports_authentication
+      from credentials
+      where merchant_id = ${scope.merchant_id} and environment = ${scope.environment}
+        and (${q.status ?? null}::text is null or status = ${q.status ?? null})
+      order by credential_id limit ${q.limit}`;
+    return rows as unknown as CredentialRow[];
+  }
+
   async claimOperation(op: OperationRow): Promise<ClaimResult> {
     const inserted = await this.sql`
       insert into operations (operation_id, merchant_id, environment, operation_type,
-        idempotency_key, request_hash, status, lease_owner, lease_expires_at, created_at)
+        idempotency_key, request_hash, status, lease_owner, lease_expires_at, created_at, run_id)
       values (${op.operation_id}, ${op.merchant_id}, ${op.environment}, ${op.operation_type},
         ${op.idempotency_key}, ${op.request_hash}, 'in_progress', ${op.lease_owner},
-        ${op.lease_expires_at}, ${op.created_at})
+        ${op.lease_expires_at}, ${op.created_at}, ${op.run_id ?? null})
       on conflict (merchant_id, environment, operation_type, idempotency_key) do nothing
       returning operation_id`;
     if (inserted.length === 1) return { claimed: true };
@@ -289,11 +336,12 @@ export class PostgresPaymentStore implements PaymentStore {
         await tx`
           insert into payments (payment_id, merchant_id, environment, order_id, credential_id,
             amount_minor, currency, capture_method, status, processor_id, active_attempt_id,
-            failure_reason, amount_captured_minor, policy_version, created_at, updated_at)
+            failure_reason, amount_captured_minor, policy_version, run_id, created_at, updated_at)
           values (${row.payment_id}, ${row.merchant_id}, ${row.environment}, ${row.order_id},
             ${row.credential_id}, ${row.amount_minor}, ${row.currency}, ${row.capture_method},
             ${row.status}, ${row.processor_id}, ${row.active_attempt_id}, ${row.failure_reason},
-            ${row.amount_captured_minor}, ${row.policy_version}, ${row.created_at}, ${row.updated_at})`;
+            ${row.amount_captured_minor}, ${row.policy_version}, ${row.run_id ?? null},
+            ${row.created_at}, ${row.updated_at})`;
         await this.insertEvent(tx, event);
         if (operationId) {
           await tx`update operations set payment_id = ${row.payment_id}
@@ -435,9 +483,14 @@ export class PostgresPaymentStore implements PaymentStore {
     return r.length === 1;
   }
 
-  async listExpiredOperations(now: string, limit: number): Promise<OperationRow[]> {
+  async listExpiredOperations(
+    now: string,
+    limit: number,
+    runId: string | null = null,
+  ): Promise<OperationRow[]> {
     const rows = await this.sql`select * from operations
       where status = 'in_progress' and lease_expires_at < ${now}
+        and run_id is not distinct from ${runId}
       order by created_at limit ${limit}`;
     return rows.map(toOperation);
   }
@@ -508,11 +561,37 @@ export class PostgresPaymentStore implements PaymentStore {
       await tx`update routing_policies set status = 'active', activated_by = ${actor}, activated_at = ${at}
         where policy_id = ${policyId}`;
       const previous = (archived[0]?.policy_id as string | undefined) ?? null;
-      await tx`insert into audit_logs (actor, action, entity, previous, new, at)
+      await tx`insert into audit_logs (actor, action, entity, previous, new, at, merchant_id, environment)
         values (${actor}, 'routing_policy.activate', ${policyId},
-          ${tx.json({ active: previous })}, ${tx.json({ active: policyId })}, ${at})`;
+          ${tx.json({ active: previous })}, ${tx.json({ active: policyId })}, ${at},
+          ${scope.merchant_id}, ${scope.environment})`;
       return { archived: previous };
     });
+  }
+
+  async appendAudit(row: AuditRow): Promise<void> {
+    await this
+      .sql`insert into audit_logs (actor, action, entity, previous, new, at, merchant_id, environment)
+      values (${row.actor}, ${row.action}, ${row.entity},
+        ${this.sql.json((row.previous ?? null) as postgres.JSONValue)},
+        ${this.sql.json((row.new ?? null) as postgres.JSONValue)}, ${row.at},
+        ${row.merchant_id}, ${row.environment})`;
+  }
+
+  async listAudit(scope: Scope, limit: number): Promise<AuditRow[]> {
+    const rows = await this.sql`select * from audit_logs
+      where merchant_id = ${scope.merchant_id} and environment = ${scope.environment}
+      order by at desc, audit_id desc limit ${limit}`;
+    return rows.map((r) => ({
+      merchant_id: r.merchant_id as string,
+      environment: r.environment as Scope["environment"],
+      actor: r.actor as string,
+      action: r.action as string,
+      entity: r.entity as string,
+      previous: r.previous ?? null,
+      new: r.new ?? null,
+      at: iso(r.at),
+    }));
   }
 
   async enqueueUnresolved(row: UnresolvedRow): Promise<void> {
@@ -525,9 +604,16 @@ export class PostgresPaymentStore implements PaymentStore {
       on conflict (payment_id, kind) where status = 'open' do nothing`;
   }
 
-  async listDueUnresolved(now: string, limit: number): Promise<UnresolvedRow[]> {
-    const rows = await this.sql`select * from unresolved_operations
-      where status = 'open' and next_check_at <= ${now} order by next_check_at limit ${limit}`;
+  async listDueUnresolved(
+    now: string,
+    limit: number,
+    runId: string | null = null,
+  ): Promise<UnresolvedRow[]> {
+    const rows = await this.sql`select u.* from unresolved_operations u
+      join payments p on p.payment_id = u.payment_id
+      where u.status = 'open' and u.next_check_at <= ${now}
+        and p.run_id is not distinct from ${runId}
+      order by u.next_check_at limit ${limit}`;
     return rows.map(toUnresolved);
   }
 
@@ -662,8 +748,15 @@ export class PostgresPaymentStore implements PaymentStore {
 
   async listProviderEvents(filter: {
     statuses?: ProviderEventStatus[];
+    payment_id?: string;
     limit: number;
   }): Promise<ProviderEventRow[]> {
+    if (filter.payment_id) {
+      const rows = await this
+        .sql`select * from provider_events where payment_id = ${filter.payment_id}
+        order by received_at, event_id limit ${filter.limit}`;
+      return rows.map(toProviderEvent);
+    }
     const rows = filter.statuses
       ? await this
           .sql`select * from provider_events where processing_status in ${this.sql(filter.statuses)}
@@ -713,13 +806,16 @@ export class PostgresPaymentStore implements PaymentStore {
         window_counts: this.sql.json(r.window as postgres.JSONValue),
         cooldown_ms: r.cooldown_ms,
         occurred_at: r.occurred_at,
+        run_id: r.run_id ?? null,
       })),
     )}`;
   }
 
-  async listBreakerEvents(limit: number): Promise<BreakerEventRow[]> {
-    const rows = await this
-      .sql`select * from circuit_breaker_events order by occurred_at desc, event_id limit ${limit}`;
+  async listBreakerEvents(limit: number, runId?: string | null): Promise<BreakerEventRow[]> {
+    const all = runId === undefined;
+    const rows = await this.sql`select * from circuit_breaker_events
+      where ${all} or run_id is not distinct from ${runId ?? null}
+      order by occurred_at desc, event_id limit ${limit}`;
     return rows.map((r) => ({
       event_id: r.event_id as string,
       processor_id: r.processor_id as ProviderId,
@@ -733,6 +829,7 @@ export class PostgresPaymentStore implements PaymentStore {
       window: r.window_counts,
       cooldown_ms: num(r.cooldown_ms),
       occurred_at: iso(r.occurred_at),
+      run_id: (r.run_id as string | null) ?? null,
     }));
   }
 
@@ -740,6 +837,124 @@ export class PostgresPaymentStore implements PaymentStore {
     if (!rows.length) return;
     await this.sql`insert into health_windows ${this.sql(rows as unknown as Row[])}
       on conflict (scope, minute) do nothing`;
+  }
+
+  // ---------------------------------------------------------------- M7 analytics / runs / users
+  async listPaymentFacts(scope: Scope, q: FactQuery): Promise<PaymentFact[]> {
+    const limit = Math.min(q.limit ?? MAX_FACTS, MAX_FACTS);
+    const sql = this.sql;
+    const where = sql`p.merchant_id = ${scope.merchant_id} and p.environment = ${scope.environment}
+      ${q.from ? sql`and p.created_at >= ${q.from}` : sql``}
+      ${q.to ? sql`and p.created_at < ${q.to}` : sql``}
+      ${q.run_id ? sql`and p.run_id = ${q.run_id}` : sql``}`;
+    const pays = await sql`select p.*, c.issuer_country, c.card_network, c.funding_type
+      from payments p join credentials c on c.merchant_id = p.merchant_id
+        and c.environment = p.environment and c.credential_id = p.credential_id
+      where ${where} order by p.created_at, p.payment_id limit ${limit + 1}`;
+    if (pays.length > limit)
+      throw new Error(`fact query exceeds ${limit} payments; narrow the period`);
+    if (!pays.length) return [];
+    const [atts, decs, outs] = await Promise.all([
+      sql`select a.* from payment_attempts a join payments p on p.payment_id = a.payment_id where ${where}`,
+      sql`select distinct on (d.payment_id) d.payment_id, d.strategy from routing_decisions d
+        join payments p on p.payment_id = d.payment_id
+        where ${where} and d.attempt_context = 'first_attempt' order by d.payment_id, d.created_at`,
+      sql`select e.payment_id,
+          min(e.occurred_at) filter (where e.new_status not in ('routing', 'authorizing')) as first_outcome_at,
+          bool_or(e.new_status = 'unknown') as ever_unknown
+        from payment_events e join payments p on p.payment_id = e.payment_id
+        where ${where} group by e.payment_id`,
+    ]);
+    const attempts = new Map<string, AttemptRow[]>();
+    for (const r of atts) {
+      const a = toAttempt(r);
+      const l = attempts.get(a.payment_id);
+      if (l) l.push(a);
+      else attempts.set(a.payment_id, [a]);
+    }
+    const strategy = new Map(decs.map((r) => [r.payment_id as string, r.strategy as string]));
+    const outcome = new Map(
+      outs.map((r) => [
+        r.payment_id as string,
+        {
+          first_outcome_at: r.first_outcome_at ? iso(r.first_outcome_at) : null,
+          ever_unknown: Boolean(r.ever_unknown),
+        },
+      ]),
+    );
+    return pays.map((r) =>
+      toFact(
+        toPayment(r),
+        {
+          issuer_country: r.issuer_country as CredentialRow["issuer_country"],
+          card_network: r.card_network as CredentialRow["card_network"],
+          funding_type: r.funding_type as CredentialRow["funding_type"],
+        },
+        strategy.get(r.payment_id as string) ?? null,
+        attempts.get(r.payment_id as string) ?? [],
+        outcome.get(r.payment_id as string) ?? { first_outcome_at: null, ever_unknown: false },
+      ),
+    );
+  }
+
+  async listCaptures(scope: Scope, paymentId: string): Promise<CaptureRow[]> {
+    const rows = await this
+      .sql`select c.* from captures c join payments p on p.payment_id = c.payment_id
+      where c.payment_id = ${paymentId} and p.merchant_id = ${scope.merchant_id}
+        and p.environment = ${scope.environment} order by c.created_at`;
+    return rows.map(toCapture);
+  }
+
+  async listOperationsForPayment(scope: Scope, paymentId: string): Promise<OperationRow[]> {
+    const rows = await this.sql`select * from operations where payment_id = ${paymentId}
+      and merchant_id = ${scope.merchant_id} and environment = ${scope.environment} order by created_at`;
+    return rows.map(toOperation);
+  }
+
+  async insertRun(row: RunRow): Promise<void> {
+    await this.sql`insert into runs (run_id, merchant_id, environment, kind, label, scenario, seed,
+        manifest, created_at, completed_at)
+      values (${row.run_id}, ${row.merchant_id}, ${row.environment}, ${row.kind}, ${row.label},
+        ${row.scenario}, ${row.seed}, ${this.sql.json(row.manifest as never)}, ${row.created_at},
+        ${row.completed_at})`;
+  }
+
+  async completeRun(runId: string, manifest: Record<string, unknown>, at: string): Promise<void> {
+    const r = await this.sql`update runs set manifest = ${this.sql.json(manifest as never)},
+      completed_at = ${at} where run_id = ${runId} and completed_at is null`;
+    if (!r.count) throw new Error(`run ${runId} not found or already completed`);
+  }
+
+  async listRuns(scope: Scope): Promise<RunRow[]> {
+    const rows = await this.sql`select * from runs where merchant_id = ${scope.merchant_id}
+      and environment = ${scope.environment} order by created_at desc`;
+    return rows.map(toRun);
+  }
+
+  async getRun(scope: Scope, runId: string): Promise<RunRow | null> {
+    const [r] = await this.sql`select * from runs where run_id = ${runId}
+      and merchant_id = ${scope.merchant_id} and environment = ${scope.environment}`;
+    return r ? toRun(r) : null;
+  }
+
+  async insertUser(row: UserRow): Promise<void> {
+    await this.sql`insert into app_users (user_id, merchant_id, environment, display_name, role,
+        created_at, disabled_at)
+      values (${row.user_id}, ${row.merchant_id}, ${row.environment}, ${row.display_name},
+        ${row.role}, ${row.created_at}, ${row.disabled_at})
+      on conflict (user_id) do update set display_name = excluded.display_name,
+        role = excluded.role, disabled_at = excluded.disabled_at`;
+  }
+
+  async getUser(userId: string): Promise<UserRow | null> {
+    const [r] = await this.sql`select * from app_users where user_id = ${userId}`;
+    return r ? toUser(r) : null;
+  }
+
+  async listUsers(scope: Scope): Promise<UserRow[]> {
+    const rows = await this.sql`select * from app_users where merchant_id = ${scope.merchant_id}
+      and environment = ${scope.environment} order by role, user_id`;
+    return rows.map(toUser);
   }
 
   async insertCapture(row: CaptureRow): Promise<void> {

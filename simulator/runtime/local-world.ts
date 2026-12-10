@@ -70,6 +70,8 @@ export interface LocalSimulation {
   ): ConditionWindow;
   /** End every active window now. */
   clearWindows(): number;
+  /** M7b: inject into ONE payment's first authorization (whichever processor is chosen). */
+  bindPaymentInjection(paymentId: string, injection: Injection): void;
   activeWindows(): ConditionWindow[];
   /** Webhook deliveries due now (delays, duplicates, reordering as configured). */
   deliverDue(): DeliveryEnvelope[];
@@ -78,10 +80,16 @@ export interface LocalSimulation {
 export function localSimulation(
   clock: Clock,
   webhookSecrets: Partial<Record<ProviderId, string>> = {},
+  base: Scenario = SCENARIOS.normal,
 ): LocalSimulation {
-  const scenario: Scenario = { ...SCENARIOS.normal, injections: {}, windows: [] };
+  const scenario: Scenario = {
+    ...base,
+    injections: {},
+    windows: (base.windows ?? []).map((w) => ({ ...w })),
+  };
   const world = new HiddenWorld(scenario, LOCAL_WORLD.fx, localWorldPopulation().credentials);
   const faults: Array<{ provider: ProviderId | "*"; injection: Injection }> = [];
+  const paymentFaults = new Map<string, Injection>();
   const processors = {
     psp_a: new SimulatedProcessor({ providerId: "psp_a", world, clock }),
     psp_b: new SimulatedProcessor({ providerId: "psp_b", world, clock }),
@@ -90,6 +98,14 @@ export function localSimulation(
   for (const [id, proc] of Object.entries(processors) as Array<[ProviderId, SimulatedProcessor]>) {
     const original = proc.authorize.bind(proc);
     proc.authorize = (request) => {
+      const bound = request.authentication
+        ? undefined
+        : paymentFaults.get(request.merchant_reference);
+      if (bound) {
+        paymentFaults.delete(request.merchant_reference);
+        scenario.injections![request.merchant_reference] = { [id]: bound };
+        return original(request);
+      }
       const i = faults.findIndex((f) => f.provider === id || f.provider === "*");
       if (i >= 0 && !request.authentication) {
         const [f] = faults.splice(i, 1);
@@ -131,6 +147,7 @@ export function localSimulation(
         .flatMap((c) => c.deliverDue())
         .sort((a, b) => a.deliver_at.localeCompare(b.deliver_at)),
     armFault: (provider, injection) => faults.push({ provider, injection }),
+    bindPaymentInjection: (paymentId, injection) => paymentFaults.set(paymentId, injection),
     pendingFaults: () => faults.length,
     completeAuthentication: (p, id, succeed) => processors[p].completeAuthentication(id, succeed),
   };

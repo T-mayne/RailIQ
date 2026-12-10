@@ -45,6 +45,37 @@ import {
   type Scope,
 } from "../store/types.ts";
 import { hashApiKey, parseBearer } from "./keys.ts";
+import {
+  ApiError,
+  canonicalJson,
+  errorBody,
+  MAX_BODY_BYTES,
+  parseWith,
+  readJson,
+  respond,
+  type Ctx,
+} from "./http.ts";
+import {
+  createOpsApi,
+  SIMULATION_SCENARIO_KEY,
+  SIMULATOR_SCENARIOS,
+  type RoutePreviewInput,
+  type SimulationControls,
+  type SimulatorScenario,
+} from "./ops-api.ts";
+import { createReadApi } from "./read-api.ts";
+import {
+  can,
+  clearedSessionCookie,
+  PERMISSIONS,
+  readCookie,
+  SESSION_COOKIE,
+  sessionCookie,
+  signSession,
+  verifySession,
+  type Permission,
+  type Principal,
+} from "../auth/session.ts";
 
 /**
  * Merchant API v1 (M3): create / retrieve / attempts / capture / cancel.
@@ -101,6 +132,14 @@ export interface ApiDeps {
   webhookSecrets?: Partial<Record<ProviderId, string>>;
   /** M6: a response slower than this is treated as not received (outcome unknown). Default 8 s. */
   timeoutMs?: number;
+  /** M7: data run new payments are tagged with (e.g. the live run, or a populate run). */
+  runId?: string;
+  /** M7: enables local demo sessions (signed cookies). Absent = API keys only. */
+  sessionSecret?: string;
+  /** M7: extra origins allowed for cookie-authenticated mutations (the request's own origin always is). */
+  allowedOrigins?: string[];
+  /** M7b SIMULATION ONLY: condition controls + per-payment scenarios (wired by server/). */
+  simulation?: SimulationControls;
   /** TEST ONLY: throw SimulatedCrash at a named point to exercise recovery. */
   faults?: (
     point: FaultPoint,
@@ -108,7 +147,6 @@ export interface ApiDeps {
   ) => void;
 }
 
-const MAX_BODY_BYTES = 64 * 1024;
 const PAN_LIKE = /\d{12,19}/;
 
 const CreatePaymentBody = z
@@ -132,84 +170,6 @@ const CancelBody = z.object({}).strict();
 const AuthenticationBody = z
   .object({ simulated_result: z.enum(["succeeded", "failed"]).optional() })
   .strict();
-
-// ------------------------------------------------------------------ HTTP plumbing
-
-interface Ctx {
-  request_id: string;
-  correlation_id: string | null;
-}
-
-class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly retryable = false,
-    readonly payment_id: string | null = null,
-    readonly details?: unknown,
-  ) {
-    super(message);
-  }
-}
-
-function errorBody(e: ApiError, ctx: Ctx) {
-  return {
-    error: {
-      code: e.code,
-      message: e.message,
-      request_id: ctx.request_id,
-      retryable: e.retryable,
-      ...(e.payment_id ? { payment_id: e.payment_id } : {}),
-      ...(e.details !== undefined ? { details: e.details } : {}),
-    },
-  };
-}
-
-function respond(status: number, body: unknown, ctx: Ctx, extra: Record<string, string> = {}) {
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    "x-request-id": ctx.request_id,
-    "cache-control": "no-store",
-    ...extra,
-  };
-  if (ctx.correlation_id) headers["x-correlation-id"] = ctx.correlation_id;
-  return new Response(JSON.stringify(body), { status, headers });
-}
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
-async function readJson(req: Request): Promise<unknown> {
-  const text = await req.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) {
-    throw new ApiError(413, "payload_too_large", "Request body exceeds 64 KiB");
-  }
-  if (text.trim() === "") return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new ApiError(400, "invalid_json", "Request body is not valid JSON");
-  }
-}
-
-function parseWith<T>(schema: z.ZodType<T>, body: unknown): T {
-  const r = schema.safeParse(body);
-  if (!r.success) {
-    throw new ApiError(400, "validation_error", "Request body failed validation", false, null, {
-      issues: r.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
-    });
-  }
-  return r.data;
-}
 
 // ------------------------------------------------------------------ resources
 
@@ -351,6 +311,7 @@ interface Flow {
 
 export function createPaymentService(deps: ApiDeps): PaymentService {
   const newId = deps.newId ?? ((prefix: string) => `${prefix}_${randomUUID().replace(/-/g, "")}`);
+  const clock = deps.clock;
   const now = () => deps.clock.now().toISOString();
   const later = (ms: number) => new Date(deps.clock.now().getTime() + ms).toISOString();
   const owner = deps.instanceId ?? newId("inst");
@@ -366,8 +327,31 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
     info: { payment_id: string | null; operation_id: string | null },
   ) => deps.faults?.(point, info);
 
-  async function authenticate(req: Request): Promise<Scope> {
-    const parsed = parseBearer(req.headers.get("authorization"));
+  /** API key (integration) or local demo session (M7). Server-side, independent of the UI. */
+  async function resolvePrincipal(req: Request): Promise<Principal> {
+    const header = req.headers.get("authorization");
+    if (!header && deps.sessionSecret) {
+      const claims = verifySession(
+        readCookie(req.headers.get("cookie"), SESSION_COOKIE),
+        deps.sessionSecret,
+        clock.now().getTime(),
+      );
+      if (claims) {
+        const user = await deps.store.getUser(claims.user_id);
+        if (user && !user.disabled_at) {
+          return {
+            merchant_id: user.merchant_id,
+            environment: user.environment,
+            kind: "session",
+            role: user.role,
+            user_id: user.user_id,
+            key_id: null,
+          };
+        }
+      }
+      throw new ApiError(401, "unauthenticated", "Sign in or provide a valid test API key");
+    }
+    const parsed = parseBearer(header);
     if (!parsed.ok) {
       if (parsed.reason === "live_key_rejected") {
         throw new ApiError(
@@ -380,7 +364,45 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
     }
     const row = await deps.store.findApiKeyByHash(hashApiKey(parsed.key));
     if (!row) throw new ApiError(401, "unauthenticated", "Unknown or revoked API key");
-    return { merchant_id: row.merchant_id, environment: row.environment };
+    return {
+      merchant_id: row.merchant_id,
+      environment: row.environment,
+      kind: "api_key",
+      role: "integration",
+      user_id: null,
+      key_id: row.key_id,
+    };
+  }
+
+  /** Cookie-authenticated mutations must come from our own origin (CSRF, spec §22). */
+  function checkOrigin(req: Request) {
+    const origin = req.headers.get("origin");
+    const own = new URL(req.url).origin;
+    if (!origin || (origin !== own && !(deps.allowedOrigins ?? []).includes(origin))) {
+      throw new ApiError(403, "forbidden_origin", "Cross-origin request refused");
+    }
+  }
+
+  const INTEGRATION_PERMISSIONS: ReadonlySet<Permission> = new Set(["read", "export", "simulate"]);
+
+  async function authorize(req: Request, permission: Permission): Promise<Principal> {
+    const p = await resolvePrincipal(req);
+    const allowed =
+      p.role === "integration" ? INTEGRATION_PERMISSIONS.has(permission) : can(p.role, permission);
+    if (!allowed) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        `Your role (${p.role}) cannot ${permission.replace("_", " ")}`,
+      );
+    }
+    if (p.kind === "session" && req.method !== "GET" && req.method !== "HEAD") checkOrigin(req);
+    return p;
+  }
+
+  async function authenticate(req: Request, permission: Permission = "read"): Promise<Scope> {
+    const p = await authorize(req, permission);
+    return { merchant_id: p.merchant_id, environment: p.environment };
   }
 
   function idempotencyKey(req: Request): string {
@@ -444,6 +466,7 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
       lease_expires_at: later(leaseMs),
       created_at: now(),
       completed_at: null,
+      run_id: deps.runId ?? null,
     };
     const claim = await deps.store.claimOperation(op);
     if (!claim.claimed) {
@@ -636,7 +659,9 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
   async function flushHealth() {
     const events = deps.health?.drainEvents() ?? [];
     if (events.length)
-      await deps.store.insertBreakerEvents(events.map((e) => ({ ...e, event_id: newId("brk") })));
+      await deps.store.insertBreakerEvents(
+        events.map((e) => ({ ...e, event_id: newId("brk"), run_id: deps.runId ?? null })),
+      );
   }
 
   function classify(r: AuthorizationResult): Outcome {
@@ -992,9 +1017,28 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
 
   // ---------------------------------------------------------------- POST /payments
   async function createPayment(req: Request, ctx: Ctx): Promise<Response> {
-    const scope = await authenticate(req);
+    const scope = await authenticate(req, "simulate");
     const key = idempotencyKey(req);
     const body = parseWith(CreatePaymentBody, await readJson(req));
+    const scenarioRaw = body.metadata?.[SIMULATION_SCENARIO_KEY];
+    const scenario =
+      scenarioRaw === undefined
+        ? null
+        : (SIMULATOR_SCENARIOS as readonly string[]).includes(scenarioRaw)
+          ? (scenarioRaw as SimulatorScenario)
+          : null;
+    if (scenarioRaw !== undefined && !scenario)
+      throw new ApiError(
+        400,
+        "validation_error",
+        `metadata.${SIMULATION_SCENARIO_KEY} must be one of ${SIMULATOR_SCENARIOS.join(", ")}`,
+      );
+    if (scenario && (!deps.simulation || scope.environment !== "simulation"))
+      throw new ApiError(
+        400,
+        "validation_error",
+        `metadata.${SIMULATION_SCENARIO_KEY} is only available in the simulation environment`,
+      );
     if (body.metadata && Object.values(body.metadata).some((v) => PAN_LIKE.test(v))) {
       throw new ApiError(
         422,
@@ -1030,6 +1074,7 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
           failure_reason: null,
           amount_captured_minor: 0,
           policy_version: policy.policy_id,
+          run_id: deps.runId ?? null,
           created_at: created,
           updated_at: created,
         };
@@ -1040,6 +1085,7 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
               ...event("created", "api", ctx, {
                 order_id: body.order_id,
                 strategy: policy.strategy,
+                ...(scenario ? { simulation_scenario: scenario } : {}),
               }),
               payment_id,
               previous_status: null,
@@ -1056,6 +1102,9 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
           }
           throw e;
         }
+        // Simulator scenario: bound to THIS payment id before its first authorization, so no
+        // other traffic can consume it. Recorded on the created event (visible in the trace).
+        if (scenario) deps.simulation!.bindScenario(payment_id, scenario);
         const final = await routeAttempt(
           { scope, ctx, source: "api", operationId, policy, credential },
           base,
@@ -1523,7 +1572,7 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
 
   // ---------------------------------------------------------------- POST /payments/{id}/authentication
   async function authenticatePayment(req: Request, ctx: Ctx, id: string): Promise<Response> {
-    const scope = await authenticate(req);
+    const scope = await authenticate(req, "simulate");
     const key = idempotencyKey(req);
     const body = parseWith(AuthenticationBody, await readJson(req));
     return once(
@@ -1618,7 +1667,7 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
   }
 
   async function capturePayment(req: Request, ctx: Ctx, id: string): Promise<Response> {
-    const scope = await authenticate(req);
+    const scope = await authenticate(req, "simulate");
     const key = idempotencyKey(req);
     const body = parseWith(CaptureBody, await readJson(req));
     return once(
@@ -1726,7 +1775,7 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
   }
 
   async function cancelPayment(req: Request, ctx: Ctx, id: string): Promise<Response> {
-    const scope = await authenticate(req);
+    const scope = await authenticate(req, "simulate");
     const key = idempotencyKey(req);
     const body = parseWith(CancelBody, await readJson(req));
     return once(
@@ -1909,14 +1958,14 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
       rescheduled: 0,
       exhausted: 0,
     };
-    for (const op of await deps.store.listExpiredOperations(now(), limit)) {
+    for (const op of await deps.store.listExpiredOperations(now(), limit, deps.runId ?? null)) {
       s.expired_operations++;
       if (!(await deps.store.takeOverLease(op.operation_id, owner, now(), later(leaseMs))))
         continue;
       const r = await recoverOperation({ ...op, lease_owner: owner });
       s[r]++;
     }
-    for (const item of await deps.store.listDueUnresolved(now(), limit)) {
+    for (const item of await deps.store.listDueUnresolved(now(), limit, deps.runId ?? null)) {
       s.unresolved_checked++;
       const scope: Scope = { merchant_id: item.merchant_id, environment: item.environment };
       const p = await deps.store.getPayment(scope, item.payment_id);
@@ -1955,6 +2004,136 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
     return s;
   }
 
+  // ---------------------------------------------------------------- M7 read API + sessions
+  const readApi = createReadApi({
+    store: deps.store,
+    fx: deps.fx,
+    clock,
+    marginBpsFor: (scope: Scope) => deps.marginBpsFor(scope.merchant_id),
+  });
+
+  // ------------------------------------------------------------- M7b preview
+  /** Score a hypothetical payment exactly as routing would (no attempt, no probe reserved). */
+  async function previewRoute(scope: Scope, input: RoutePreviewInput) {
+    const credential = (await deps.store.getCredential(scope, input.credential_id))!;
+    const at = now();
+    const p = {
+      ...scope,
+      payment_id: "pay_preview",
+      amount_minor: input.amount_minor,
+      currency: input.currency,
+      created_at: at,
+    } as PaymentRow;
+    const { evaluation, selection, health } = evaluate(
+      { scope, ctx: null, source: "api", operationId: null, policy: input.policy, credential },
+      p,
+      [],
+    );
+    return {
+      evaluation,
+      selection: {
+        strategy: selection.strategy,
+        selected: selection.selected?.processor_id ?? null,
+        ranking: selection.ranking,
+        tie_break_rule: selection.tie_break_rule,
+      },
+      health: healthEvidence(health, selection.selected?.processor_id ?? null),
+      credential: {
+        credential_id: credential.credential_id,
+        issuer_country: credential.issuer_country,
+        card_network: credential.card_network,
+        funding_type: credential.funding_type,
+        token_type: credential.token_type,
+        status: credential.status,
+      },
+      evaluated_at: at,
+    };
+  }
+
+  const opsApi = createOpsApi({
+    store: deps.store,
+    registry: deps.registry,
+    pricing: deps.pricing,
+    clock,
+    ...(deps.health ? { health: deps.health } : {}),
+    ...(deps.simulation ? { simulation: deps.simulation } : {}),
+    authorize,
+    runId: deps.runId ?? null,
+    preview: previewRoute,
+    activePolicy,
+  });
+
+  async function routeRead(req: Request, ctx: Ctx, path: string): Promise<Response | null> {
+    const ops = await opsApi.route(req, ctx, path);
+    if (ops) return ops;
+    const method = req.method;
+    if (path === "/api/v1/session") {
+      if (!deps.sessionSecret) throw new ApiError(404, "route_not_found", "No such endpoint");
+      if (method === "POST") {
+        checkOrigin(req);
+        const body = parseWith(
+          z.object({ user_id: z.string().regex(/^usr_[a-z0-9_]+$/) }).strict(),
+          await readJson(req),
+        );
+        const user = await deps.store.getUser(body.user_id);
+        if (!user || user.disabled_at)
+          throw new ApiError(401, "unauthenticated", "Unknown synthetic user");
+        const token = signSession(user.user_id, deps.sessionSecret, clock.now().getTime());
+        return respond(
+          200,
+          { user: { user_id: user.user_id, display_name: user.display_name, role: user.role } },
+          ctx,
+          {
+            "set-cookie": sessionCookie(token),
+          },
+        );
+      }
+      if (method === "DELETE") {
+        checkOrigin(req);
+        return respond(200, { signed_out: true }, ctx, { "set-cookie": clearedSessionCookie() });
+      }
+      throw new ApiError(405, "method_not_allowed", `${method} not allowed here`);
+    }
+    if (path === "/api/v1/me" && method === "GET") {
+      const p = await authorize(req, "read");
+      const user = p.user_id ? await deps.store.getUser(p.user_id) : null;
+      const perms = (Object.keys(PERMISSIONS) as Permission[]).filter((x) =>
+        p.role === "integration" ? INTEGRATION_PERMISSIONS.has(x) : can(p.role, x),
+      );
+      return respond(
+        200,
+        {
+          kind: p.kind,
+          role: p.role,
+          user: user && { user_id: user.user_id, display_name: user.display_name },
+          scope: { merchant_id: p.merchant_id, environment: p.environment },
+          permissions: perms,
+        },
+        ctx,
+      );
+    }
+    const a = /^\/api\/v1\/analytics\/(summary|breakdown|definitions)$/.exec(path);
+    if (a) {
+      if (method !== "GET")
+        throw new ApiError(405, "method_not_allowed", `${method} not allowed here`);
+      const scope = await authenticate(req, "read");
+      if (a[1] === "summary") return readApi.summary(req, ctx, scope);
+      if (a[1] === "breakdown") return readApi.breakdown(req, ctx, scope);
+      return readApi.definitions(req, ctx);
+    }
+    if (path === "/api/v1/runs" && method === "GET") {
+      return readApi.runs(req, ctx, await authenticate(req, "read"));
+    }
+    if (path === "/api/v1/payments" && method === "GET") {
+      const csv = new URL(req.url).searchParams.get("format") === "csv";
+      return readApi.listPayments(req, ctx, await authenticate(req, csv ? "export" : "read"));
+    }
+    const t = /^\/api\/v1\/payments\/([A-Za-z0-9_]+)\/trace$/.exec(path);
+    if (t && method === "GET")
+      return readApi.trace(req, ctx, await authenticate(req, "read"), t[1]!);
+    return null;
+  }
+
   // ---------------------------------------------------------------- router
   async function handle(req: Request): Promise<Response> {
     const ctx: Ctx = {
@@ -1968,6 +2147,8 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
         if (req.method === "POST") return await receiveWebhook(req, ctx, hook[1]!);
         throw new ApiError(405, "method_not_allowed", `${req.method} not allowed here`);
       }
+      const read = await routeRead(req, ctx, path);
+      if (read) return read;
       const m =
         /^\/api\/v1\/payments(?:\/([A-Za-z0-9_]+)(?:\/(attempts|capture|cancel|authentication))?)?$/.exec(
           path,

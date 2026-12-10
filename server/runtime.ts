@@ -7,11 +7,12 @@ import { NOVACOMMERCE_V1, SYNTHETIC_FX_V1 } from "../lib/config/merchant.ts";
 import { CAPABILITY_REGISTRY_V1 } from "../lib/eligibility/registry.ts";
 import { BREAKER_V1 } from "../lib/health/breaker.ts";
 import { HealthMonitor } from "../lib/health/monitor.ts";
+import { LIVE_RUN_ID } from "../lib/auth/session.ts";
 import type { ProviderId } from "../lib/payments/types.ts";
 import { PRICING_BOOK_V1 } from "../lib/pricing/agreements.ts";
 import { PostgresPaymentStore } from "../lib/store/postgres.ts";
 import { localSimulation, type LocalSimulation } from "../simulator/runtime/local-world.ts";
-import type { ProviderConditions } from "../simulator/scenarios/scenario.ts";
+import { CONDITION_PRESET_DEFS, simulationControls } from "../simulator/runtime/controls.ts";
 import { loadApprovalModel, loadLatencyModel } from "./model.ts";
 
 /**
@@ -37,7 +38,16 @@ interface Runtime {
     lastError: string | null;
   };
 }
-let runtime: Runtime | undefined;
+/**
+ * ONE runtime per process. Next.js evaluates this module separately for each bundle
+ * (instrumentation, route handlers, server components), so a module-level variable would give
+ * each bundle its own simulated world, breakers and background worker: an API call and a page
+ * render would then see different in-memory state (found during M7b: an outage started via the
+ * API was invisible to the Processors page). The singleton lives on globalThis instead.
+ */
+const RUNTIME_KEY = Symbol.for("railiq.runtime.v1");
+type RuntimeHolder = { [RUNTIME_KEY]?: Runtime };
+const holder = globalThis as unknown as RuntimeHolder;
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -55,7 +65,8 @@ function webhookSecrets(base: string | undefined): Partial<Record<ProviderId, st
 }
 
 function getRuntime(): Runtime | null {
-  if (runtime) return runtime;
+  const existing = holder[RUNTIME_KEY];
+  if (existing) return existing;
   const env = loadServerEnv();
   if (!env.DATABASE_URL) return null;
   const secrets = webhookSecrets(env.RAILIQ_SIM_WEBHOOK_SECRET);
@@ -81,8 +92,11 @@ function getRuntime(): Runtime | null {
     customerAuthentication: simulation.completeAuthentication,
     health,
     webhookSecrets: secrets,
+    runId: LIVE_RUN_ID,
+    simulation: simulationControls(simulation),
+    ...(env.RAILIQ_SESSION_SECRET ? { sessionSecret: env.RAILIQ_SESSION_SECRET } : {}),
   });
-  runtime = {
+  const runtime: Runtime = {
     service,
     store,
     health,
@@ -96,6 +110,7 @@ function getRuntime(): Runtime | null {
       lastError: null,
     },
   };
+  holder[RUNTIME_KEY] = runtime;
   startWorker(runtime);
   return runtime;
 }
@@ -157,11 +172,8 @@ export function getApiHandler(): Handler {
   return r ? r.service.handle : async () => notConfigured();
 }
 
-const PRESETS: Record<string, ProviderConditions> = {
-  outage: { outage: true },
-  degraded: { technical_error_multiplier: 24, latency_multiplier: 2.5 },
-  slow: { latency_multiplier: 40 },
-};
+const PRESETS: Record<string, (typeof CONDITION_PRESET_DEFS)[keyof typeof CONDITION_PRESET_DEFS]> =
+  CONDITION_PRESET_DEFS;
 
 /**
  * Simulation-only internal endpoints, authenticated with RAILIQ_ADMIN_TOKEN (never a merchant
@@ -201,7 +213,7 @@ export async function handleInternal(req: Request): Promise<Response> {
       return json(200, {
         breaker_config: r.health.config,
         scopes: r.health.snapshot(),
-        recent_transitions: await r.store.listBreakerEvents(20),
+        recent_transitions: await r.store.listBreakerEvents(20, LIVE_RUN_ID),
         active_windows: r.simulation.activeWindows(),
         worker: {
           interval_ms: r.worker.intervalMs,

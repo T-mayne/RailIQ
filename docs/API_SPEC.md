@@ -122,6 +122,47 @@ processing_status}` once durably stored; `400 malformed_payload`, `401 webhook_r
 - **Internal (simulation only, admin token).** `POST /api/internal/{tick, health,
 events/replay, simulation/scenario}` in addition to M5's `recover` and `simulation/faults`.
 
+### M7a semantics (read API and sessions)
+
+- **Same contract for UI and integrations.** The console's server components call the same
+  handler with the visitor's session cookie; integrations use an API key. Roles are enforced
+  in the handler (ADR-035): viewer (read, export), analyst (+ simulate), admin (+ activate,
+  controls, recovery); API keys = integration (read, export, simulate).
+- **Sessions (local demo only).** `POST /session {user_id}` sets an HttpOnly, SameSite=Strict
+  signed cookie (8 h); `DELETE /session`; `GET /me`. Cookie-authenticated mutations need a
+  same-origin `Origin` header (`403 forbidden_origin`). Wrong role: `403 forbidden`.
+- **Analytics.** `GET /analytics/summary`, `GET /analytics/breakdown?by=…`,
+  `GET /analytics/definitions`. Every number is computed from stored records by the central
+  metric functions (ADR-034); rates carry `{numerator, denominator, value}`; modeled values
+  are labelled in the definitions. Filters are validated; unknown query keys → 400. Over
+  250,000 payments in the window → `422 result_too_large`.
+- **Lists and drill-downs.** `GET /payments` (newest first, `limit` ≤ 500, opaque `cursor`),
+  `drill=` restricts to a KPI's numerator set so the list total equals the KPI;
+  `format=csv` exports **all** rows matching the filter and drill (ignores `limit`/`cursor`; same 250k cap), formula-injection safe.
+- **Trace.** `GET /payments/{id}/trace`: decisions with candidates and exclusions, attempts,
+  lifecycle events, webhooks, captures and operations, each with `t_ms` from creation.
+- **Runs.** `GET /runs`; live API payments carry `run_id = run_live_simulation`.
+
+### M7b semantics (operations API)
+
+- **Processors.** `GET /processors`: capability registry, current pricing agreement, this
+  server's live breaker state and its own breaker transitions (run-scoped, ADR-040). In the
+  simulation environment it also returns `simulation {presets, active, unavailable}`.
+- **Simulation conditions (simulation only, admin).** `POST /simulation/conditions
+{provider, preset: outage|degraded|slow, duration_s}`, `DELETE /simulation/conditions`,
+  `GET` lists active windows. Audited. 404 outside simulation (ADR-037).
+- **Routing policies.** `GET /routing/policies` → versions, effective policy, locked rules.
+  `POST` creates a validated draft (`draft_policy`: analyst, admin).
+  `POST /routing/policies/{id}/activate` (drafts only) and `/rollback` (copy into a new version,
+  then activate) need `activate_policy` (admin). All audited; errors `policy_not_found` (404),
+  `invalid_state` (409), `validation_error` (400, `details.problems`).
+- **Preview.** `POST /routing/preview {credential_id, amount_minor, currency, policy_id? | draft?}`
+  scores a hypothetical payment with the real engine. No write, no processor call.
+- **Audit.** `GET /audit?limit` (≤ 200), scoped to merchant and environment (ADR-039).
+- **Credentials.** `GET /credentials?status=active|expired&limit`: synthetic metadata only.
+- **Scenario payments.** `metadata.simulation_scenario` on `POST /payments` binds one simulated
+  outcome to that payment (ADR-038); 400 outside simulation.
+
 ## 4. Example
 
 ```http

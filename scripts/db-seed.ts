@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import postgres from "postgres";
 import { generateTestApiKey } from "../lib/api/keys.ts";
+import { DEMO_USERS, LIVE_RUN_ID } from "../lib/auth/session.ts";
 import { loadServerEnv } from "../lib/config/env.ts";
 import { CAPABILITY_REGISTRY_V1 } from "../lib/eligibility/registry.ts";
 import { DEFAULT_MODEL_PATH, loadModelFile } from "../lib/estimation/model-file.ts";
@@ -116,6 +117,18 @@ try {
         ${LOCAL_WORLD.merchant.contribution_margin_bps}, ${[...LOCAL_WORLD.merchant.processor_preference]},
         '[]', 1, 'seeded default (M5)', 'db:seed', ${at}, 'db:seed', ${at})`;
   }
+  // M7: the live data run (API traffic) and three synthetic demo users, one per role.
+  const seededAt = new Date().toISOString();
+  await sql`insert into runs (run_id, merchant_id, environment, kind, label, created_at)
+    values (${LIVE_RUN_ID}, ${scope.merchant_id}, ${scope.environment}, 'live',
+      'Live API traffic (local server)', ${seededAt})
+    on conflict (run_id) do nothing`;
+  for (const u of DEMO_USERS) {
+    await sql`insert into app_users (user_id, merchant_id, environment, display_name, role, created_at)
+      values (${u.user_id}, ${scope.merchant_id}, ${scope.environment}, ${u.display_name}, ${u.role}, ${seededAt})
+      on conflict (user_id) do nothing`;
+  }
+  const sessionSecret = `sess_sim_${randomBytes(32).toString("base64url")}`;
   const adminToken = `adm_test_${randomBytes(32).toString("base64url")}`;
   const webhookSecret = `whsec_sim_${randomBytes(32).toString("base64url")}`;
 
@@ -131,7 +144,7 @@ try {
         .filter(
           (l) =>
             l &&
-            !/^(RAILIQ_TEST_API_KEY|RAILIQ_ADMIN_TOKEN|RAILIQ_SIM_WEBHOOK_SECRET|DATABASE_URL)=/.test(
+            !/^(RAILIQ_TEST_API_KEY|RAILIQ_ADMIN_TOKEN|RAILIQ_SIM_WEBHOOK_SECRET|RAILIQ_SESSION_SECRET|DATABASE_URL)=/.test(
               l,
             ),
         )
@@ -144,6 +157,7 @@ try {
       `RAILIQ_TEST_API_KEY=${key.key}`,
       `RAILIQ_ADMIN_TOKEN=${adminToken}`,
       `RAILIQ_SIM_WEBHOOK_SECRET=${webhookSecret}`,
+      `RAILIQ_SESSION_SECRET=${sessionSecret}`,
       "",
     ].join("\n"),
   );
@@ -156,6 +170,7 @@ try {
     (select count(*) from routing_observations)::int as routing_observations,
     (select count(*) from model_versions)::int as model_versions,
     (select count(*) from api_keys where revoked_at is null)::int as active_keys,
+    (select count(*) from app_users)::int as demo_users,
     (select policy_id from routing_policies where status = 'active'
        and merchant_id = ${scope.merchant_id}) as active_policy`;
   console.log(

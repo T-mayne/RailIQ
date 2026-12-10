@@ -22,8 +22,10 @@ with evidence.
 | M3        | Next.js, Postgres migrations, state machine, payments API, idempotency      | Complete (committed)           |
 | M4        | Eligibility, pricing, approval estimator, decision evidence                 | Complete (committed)           |
 | M5        | Strategies, policies, one retry, authentication, leases and recovery        | Complete (committed)           |
-| **M6**    | Health metrics, circuit breakers, webhook ingestion, scheduler, outage demo | **Complete — awaiting review** |
-| M7–M8     | UI, experiments (V1)                                                        | Planned                        |
+| M6        | Health metrics, circuit breakers, webhook ingestion, scheduler, outage demo | Complete (committed)           |
+| **M7a**   | Central metrics, read API, roles, Overview + Transactions console           | **Complete — awaiting review** |
+| **M7b**   | Processors, Routing, Analytics, Simulator screens; ops API; Playwright      | **Complete — awaiting review** |
+| M8        | Experiments (V1)                                                            | Planned                        |
 | M9–M14    | ML, adaptation, Stripe sandbox, reconciliation, Copilot, deploy (V2)        | Planned                        |
 
 See [docs/BUILD_ROADMAP.md](docs/BUILD_ROADMAP.md) and
@@ -82,6 +84,7 @@ npm run db:reset   # apply supabase/migrations
 npm run bootstrap && npm run train   # optional (M4): observations + approval model, loaded by db:seed
 npm run db:seed    # synthetic merchant, 45,944 credentials, capability/pricing config (+ observations/model if generated); writes DATABASE_URL and a test key to .env.local
 npm run test:db    # full suite on an isolated railiq_test database (never touches dev data)
+npm run test:e2e   # Playwright console flows: builds, serves :3200, uses the seeded dev DB
 npm run dev        # http://localhost:3000, API under /api/v1
 npm run smoke      # (second terminal) end-to-end calls against the running server
 npm run policy -- list            # M5: routing policy versions (create / activate / rollback)
@@ -90,6 +93,8 @@ npm run report:duplicates         # M5: attempted vs prevented vs actual duplica
 npm run health                    # M6: breaker states + recent transitions (--outage psp_a | --clear: simulation only)
 npm run events -- list|dead|replay  # M6: provider webhook events
 npm run demo:outage               # M6: scripted PSP A outage, 4 arms -> docs/reports/OUTAGE_DEMO_M6.md
+npm run populate                  # M7: 20,000 synthetic payments through the real service (run-tagged)
+# then open http://localhost:3000/login and pick a synthetic role (viewer / analyst / admin)
 ```
 
 ```bash

@@ -22,6 +22,11 @@ const EnvSchema = z.object({
     .string()
     .regex(/^whsec_sim_[A-Za-z0-9_-]{43}$/, "must be a whsec_sim_ secret")
     .optional(),
+  /** Signs local demo session cookies (db:seed). Synthetic, local only. */
+  RAILIQ_SESSION_SECRET: z
+    .string()
+    .regex(/^sess_sim_[A-Za-z0-9_-]{43}$/, "must be a sess_sim_ secret")
+    .optional(),
   /** Background worker interval (ms); 0 disables it. Default 5000. */
   RAILIQ_WORKER_INTERVAL_MS: z.coerce.number().int().min(0).max(3_600_000).default(5_000),
   RAILIQ_ADMIN_TOKEN: z

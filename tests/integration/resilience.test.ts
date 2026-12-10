@@ -242,6 +242,24 @@ for (const { kind, enabled } of KINDS) {
       });
     }
 
+    it("M7: recovery is run-scoped — another run's clock never takes over this run's lease", async () => {
+      h = await makeHarness(kind, { policy: FAILOVER, runId: "run_virtual_test" });
+      const pay = pid();
+      h.inject(pay, "psp_a", { kind: "approve" });
+      h.crashAt("after_send");
+      await expect(h.handler(createReq(pay))).rejects.toThrow(/simulated crash/);
+      // Far in the future by a wall clock: an untagged (live) service must not see it.
+      const farFuture = "2099-01-01T00:00:00.000Z";
+      expect(await h.store.listExpiredOperations(farFuture, 100, null)).toEqual([]);
+      expect(await h.store.listExpiredOperations(farFuture, 100, "run_other")).toEqual([]);
+      const mine = await h.store.listExpiredOperations(farFuture, 100, "run_virtual_test");
+      expect(mine.map((o) => o.payment_id)).toEqual([pay]);
+      expect(mine[0]!.run_id).toBe("run_virtual_test");
+      h.clock.advance(31_000);
+      expect(await h.recover()).toMatchObject({ expired_operations: 1, recovered: 1 });
+      expect((await h.store.getPayment(NOVA, pay))!.run_id).toBe("run_virtual_test");
+    });
+
     it("crash before the payment exists releases the key", async () => {
       await start();
       const op = await h.store.claimOperation({

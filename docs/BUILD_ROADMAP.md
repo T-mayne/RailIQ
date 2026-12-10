@@ -11,8 +11,8 @@ schedule slips, publish scoped V1 and keep remaining milestones explicit — nev
 | M3  | Next.js app skeleton + local Postgres (Supabase CLI) migrations; canonical payment state machine; `/api/v1/payments` create/get/attempts/capture/cancel; merchant-API idempotency; test API keys; correlation IDs         | 8–9         | V1      | API creates, authorizes, retrieves, captures and traces a synthetic payment; rejects invalid input/transitions; unresolved status returned correctly                                        | Done (committed 647aee1)    |
 | M4  | Capability registry + exclusions; pricing/FX engine (versioned); bootstrap observations; hierarchical smoothed estimator                                                                                                  | 10–12       | V1      | UK MC scored per eligible provider without executing all; sparse fallback deterministic; no-route and ineligible cases tested                                                               | Done (committed ea79af2)    |
 | M5  | Five strategies + latency demo objective; decision logs; policies (versions); retry policy; three-layer idempotency; concurrency and crash recovery; unresolved queue                                                     | 13–14       | V1      | Week-2 gate: payment routes intelligently, records evidence, survives safe failure cases; no alternate auth after lost response                                                             | Done (committed 3d1dd43)    |
-| M6  | Health metrics + circuit breakers; webhook/event ingestion, dedupe, stale-event protection, replay/dead-letter                                                                                                            | 15–16       | V1      | Breaker opens only on appropriate signals; recovery; idempotent replay; all-route failure returns non-executed status                                                                       | Done — awaiting review      |
-| M7  | Central metric definitions + analytics; overview; transaction explorer + traces; policy, processor, simulator screens; Playwright                                                                                         | 17–20       | V1      | Every screen on the same API; drill-downs reconcile; no hardcoded KPIs                                                                                                                      | Planned                     |
+| M6  | Health metrics + circuit breakers; webhook/event ingestion, dedupe, stale-event protection, replay/dead-letter                                                                                                            | 15–16       | V1      | Breaker opens only on appropriate signals; recovery; idempotent replay; all-route failure returns non-executed status                                                                       | Done (committed 4d03acd)    |
+| M7  | Central metric definitions + analytics; overview; transaction explorer + traces; policy, processor, simulator screens; Playwright                                                                                         | 17–20       | V1      | Every screen on the same API; drill-downs reconcile; no hardcoded KPIs                                                                                                                      | M7b done — awaiting review  |
 | M8  | Experiment lab + CLI runner + reference runs with manifests; security/QA; release docs; tag v1                                                                                                                            | 21          | V1      | Week-3 gate: publishable V1 with actual reproducible results, if tests pass                                                                                                                 | Planned                     |
 | M9  | Point-in-time ML data; logistic regression (scikit-learn); calibration/evaluation; TS inference + parity tests; model governance                                                                                          | 22–25       | V2      | No leakage; calibrated; parity tested; results reported even without uplift                                                                                                                 | Planned                     |
 | M10 | Controlled exploration (epsilon-greedy); drift scenarios; economic comparison + model report                                                                                                                              | 26–28       | V2      | Week-4 gate: adaptation evaluated vs baselines incl. negative cases                                                                                                                         | Planned                     |
@@ -44,6 +44,192 @@ machine, merchant API v1 (create/get/attempts/capture/cancel), idempotency, test
 static route, migrations with DB-enforced invariants, Next.js shell, OpenAPI conformance, CI
 workflow (written; not yet run, since there is no remote). Details:
 [reports/M3_COMPLETION_REPORT.md](reports/M3_COMPLETION_REPORT.md).
+
+## M7 plan (approved 2026-12-09 as drafted)
+
+Goal (spec §17, §20–21, §22 roles; days 17–20): the first **product UI**. Every screen reads
+the same records and API contracts as the engine. Every KPI is computed from stored payments,
+attempts and decisions by one central metrics module. Simulation controls change real engine
+behaviour. Nothing on screen is hardcoded or scripted.
+
+Proposed as **two review gates**, because M7 is the largest milestone so far:
+
+- **M7a — measure and explain:** metrics, data population, sessions/roles, Overview,
+  Transactions + trace detail.
+- **M7b — operate:** Processors (with simulation controls), Routing policy builder, Analytics,
+  Payment simulator + decision lab, Playwright suite.
+
+**1. Central metric definitions** (ANA-01, ANA-02, IDEM-06)
+
+- `lib/analytics/definitions.ts`: one registry entry per metric. Each entry records:
+  - id and label;
+  - numerator and denominator in words;
+  - unit (count, value or rate), and whether the unit of counting is payments or attempts;
+  - finalization rule;
+  - notes.
+- Payments are counted by canonical payment id, processor statistics by attempt id.
+- `lib/analytics/compute.ts`: pure functions over a typed **fact set**. Each fact is one payment
+  with its attempts, decision summary and fees, loaded by one filtered store query. The UI,
+  exports and (later) experiments and Copilot all call the same functions, so a KPI and its
+  drill-down list come from the same rows and cannot disagree.
+- Spec §17 metrics in M7:
+  - **Volume:** requests (all incoming, with no-route, eligibility and health failures shown
+    separately); attempted, authorized and captured volume; capture rate.
+  - **Authorization rates:**
+    - first-attempt authorization, with both the first-attempt and the request denominator;
+    - eventual authorization;
+    - attempt approval by processor.
+  - **Retries and duplicates:** retry recovery (count and recovered volume, labelled "not
+    guaranteed incremental"); duplicate authorizations (attempted / prevented / actual).
+  - **Pending:** unresolved operations with age.
+  - **Fees:** estimated fees, effective fee rate in a reporting currency via the stored FX
+    snapshot, and fee variance (actual minus estimated where actual fees exist).
+  - **Health:** P50/P95/P99 latency (processor response and overall completion); timeouts,
+    technical error rate and breaker state.
+  - **Contribution:** merchant contribution = captured × margin − fees. Modeled losses are not
+    supported and are labelled as such.
+- **Not computed in M7:** incremental contribution vs baseline and the north-star metric. They
+  need a comparable counterfactual, which comes from M8 experiments. The UI shows "available
+  after experiments", never a number.
+- Filters: period (UTC, with display timezone), PSP/account, issuer country/region, network,
+  funding type, currency, amount range, strategy/policy version, final status, failure reason,
+  run.
+
+**2. Realistic data in the dev database** (needed for any screen to mean something)
+
+- Migration 5: a `runs` table (id, label, kind `live|populate|experiment`, scenario, seed,
+  versions, created_at), plus nullable `payments.run_id` that the API sets to the "live" run.
+  M8 reuses this for experiment isolation.
+- `npm run populate -- --payments 20000 --scenario psp_a_outage --seed 42`:
+  - runs the **real payment service in-process** against Postgres, on a virtual clock spread
+    over a chosen period;
+  - captures a configurable share of authorizations and lets recovery and webhooks complete;
+  - tags everything with a new run id;
+  - is reproducible from its manifest, and `npm run reset` stays file-only.
+
+**3. Sessions and roles** (SEC-04)
+
+- Local demo sign-in on `/login`: pick one of three seeded synthetic users (viewer, analyst,
+  admin). There are no passwords, because this is local only. Real authentication arrives with
+  deployment (M14).
+- Session: an HMAC-signed, httpOnly, SameSite=Strict cookie (8 h expiry; `RAILIQ_SESSION_SECRET`
+  generated by db:seed). Mutations also check `Origin` (CSRF).
+- Authorization is checked **server-side on every action**:
+  - viewer reads;
+  - analyst adds simulations and policy drafts;
+  - admin adds activation/rollback, processor simulation controls and recovery.
+- Tests call the API directly with each role, so the checks are proven without the UI.
+- Per-visitor isolated workspaces (SEC-05) stay in M14 with the public deployment. The session
+  already carries merchant + environment scope.
+
+**4. Read API for the UI** (API-05, ROUTE-04)
+
+- New endpoints, authenticated by API key **or** session, scoped, paginated and documented in
+  OpenAPI:
+  - `GET /payments` with filters and cursor pagination, plus CSV export;
+  - `GET /payments/{id}/trace` with attempts, decisions, events, provider events, operations and
+    fees;
+  - `GET /analytics/summary` and `GET /analytics/breakdown?by=…`;
+  - `GET /processors`: capabilities, pricing version, health snapshot, breaker transitions;
+  - `GET /policies`, plus policy draft/activate/rollback;
+  - `GET /runs`.
+- The UI uses these endpoints from server components and route handlers only. It has no direct
+  database access and no secrets in the browser.
+
+**5. Design system** (UI-01)
+
+- Spec palette: navy #101923 sidebar, teal #0D9488 / #43D6B5, slate #64748B, canvas #F5F7FA.
+  Inter or the system font stack, so no font download is needed. Monospace for ids.
+- Plain CSS modules and a small component set: KPI tile, data table, filter bar, badge, empty /
+  loading / error / pending states.
+- Charts are hand-written SVG components (line/area, stacked bar, heatmap, histogram, traffic
+  share). They are accessible (title, description, table fallback) and need no chart library.
+- Every page shows a persistent "Simulation · synthetic data · mock providers" banner plus the
+  environment, merchant, run and period selectors. Modeled values carry a "modeled" badge.
+
+**6. Screens**
+
+- **M7a:**
+  1. **Overview:**
+     - KPI tiles that drill down to Transactions with the same filters;
+     - time series, traffic share, regional breakdown and processor health strip;
+     - an ROI calculator with the spec defaults, editable and labelled modeled. It reproduces
+       the spec example ($542,000/month) in a unit test and avoids double counting.
+  2. **Transactions:**
+     - a list with filters, search, pagination and CSV export;
+     - a detail page: canonical amount and status, credential metadata (no sensitive fields),
+       the selected and alternative routes with exclusions and score breakdown, the
+       policy/model/pricing versions, and the event timeline with **actual** timings;
+     - first-attempt failure vs recovery shown distinctly; provider references, sanitized
+       webhook events, estimated vs actual fees, and the pending next action.
+- **M7b:** 3. **Processors:**
+  - capabilities, pricing version, traffic share, observed approval, latency and error
+    rates;
+  - live breaker state and incident log (`circuit_breaker_events`);
+  - admin-only simulation controls (outage, degradation, latency, clear) that call the
+    existing scenario endpoint. Drift and fee-change controls are marked unavailable: fee
+    change needs a new pricing version, which comes in M8.
+  4. **Routing policies:**
+     - versions, active vs draft, create a draft with validation, preview of candidate scores
+       for a sample payment;
+     - admin activation and rollback with audit;
+     - mandatory eligibility and health rules shown as locked.
+  5. **Analytics:**
+     - authorization heatmap (country × processor) with sample sizes and Wilson intervals;
+     - decline reasons, like-for-like processor comparison, fee and FX breakdown, latency
+       histogram, period comparison;
+     - a standing "correlation, not causation" note.
+  6. **Payment simulator and decision lab:**
+     - synthetic inputs and a scenario picker (normal, outage, technical failure, insufficient
+       funds, fraud, authentication, timeout after approval, unresolved, duplicate, unsupported
+       route);
+     - submits **through the real API** and shows routes, scores, attempts and timeline, with
+       capture/cancel actions;
+     - a decision-model playground (p, fee, margin, latency) using the same
+       `expectedContribution` function, labelled as assumptions.
+  - Sidebar entries for Experiments (M8), Copilot (M13), Developers and Settings appear but are
+    marked "not yet available". A minimal Developers page links the OpenAPI document.
+
+**7. Tests**
+
+- **Metrics:** hand-computed fixtures for every definition, including tricky denominators
+  (retries, no-route, unknown, partial capture, multi-currency).
+- **Reconciliation:** for each KPI, the summary value equals a recomputation from the
+  drill-down rows, on both stores.
+- **Roles:** every mutating endpoint × every role (server-side). Plus cookie tampering, expiry
+  and cross-origin refusal.
+- **Read API:** pagination and filter contract; OpenAPI conformance extended.
+- **Populate:** reproducible (same seed gives the same summary), with invariants intact.
+- **Playwright (M7b):** sign in as each role → overview → drill down → transaction trace;
+  simulator payment end to end; admin outage control changes routing; viewer cannot see
+  mutations; keyboard navigation and accessible names on core flows.
+
+**8. Out of scope:** Experiment lab (M8); Copilot (M13); public deployment, real
+authentication, per-visitor workspaces and quotas (M14); refunds, settlement and
+reconciliation screens (V2); incremental contribution figures (M8).
+
+**Decisions for the product owner**
+
+- **A. Gates:** recommended — two gates (M7a measure/explain, M7b operate). Alternative: one
+  M7 gate at the end.
+- **B. Sign-in:** recommended — local demo sign-in choosing a seeded synthetic role, with signed
+  session cookies and server-side checks. Alternative: Supabase Auth (local) now. That means
+  more setup and a dependency, and its value only shows once deployed.
+- **C. Charts:** recommended — hand-written SVG components, so no new runtime dependency.
+  Alternative: a chart library (e.g. Recharts, ~+100 kB).
+- **D. Browser tests:** recommended — add `@playwright/test` as a dev dependency and download
+  its Chromium build (≈ 150 MB from the Playwright CDN) in M7b. This is a download that needs
+  your explicit yes. Alternative: Vitest + Testing Library component tests only, and the spec's
+  Playwright requirement stays open.
+- **E. Dashboard data:** recommended — `npm run populate` drives about 20,000 payments through
+  the real service into the dev database under a run id (migration 5), including the PSP A
+  outage window. Alternative: show only payments created through the live API (a nearly empty
+  dashboard).
+
+Acceptance gate (M7a): every KPI reconciles with its drill-down on both stores; transaction
+trace shows real timings and exclusions; roles enforced server-side; no hardcoded KPIs.
+(M7b): simulation controls change real routing (visible in decisions); policy activation is
+admin-only and audited; Playwright core flows pass.
 
 ## M6 plan (approved 2026-12-09 as drafted)
 

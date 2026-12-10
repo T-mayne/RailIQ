@@ -1,4 +1,5 @@
 import type { NormalizedReason } from "../processors/contract.ts";
+import type { FactQuery, PaymentFact } from "../analytics/facts.ts";
 import type { CurrencyCode } from "../money/currency.ts";
 import type { CardNetwork, CountryCode, ProviderId } from "../payments/types.ts";
 import type { PaymentEvent, PaymentStatus } from "../payments/state-machine.ts";
@@ -55,8 +56,31 @@ export interface PaymentRow extends Scope {
   failure_reason: string | null;
   amount_captured_minor: number;
   policy_version: string;
+  /** M7: data run this payment belongs to (live API traffic, populate, experiment). */
+  run_id?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type RunKind = "live" | "populate" | "experiment";
+export interface RunRow extends Scope {
+  run_id: string;
+  kind: RunKind;
+  label: string;
+  scenario: string | null;
+  seed: string | null;
+  manifest: Record<string, unknown>;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export type Role = "viewer" | "analyst" | "admin";
+export interface UserRow extends Scope {
+  user_id: string;
+  display_name: string;
+  role: Role;
+  created_at: string;
+  disabled_at: string | null;
 }
 
 export type AttemptStatus =
@@ -173,6 +197,8 @@ export interface OperationRow extends Scope {
   lease_expires_at: string | null;
   created_at: string;
   completed_at: string | null;
+  /** M7: run whose clock and recovery own this operation (null = untagged service). */
+  run_id?: string | null;
 }
 
 /** Item in the unresolved-operations queue (M5): bounded re-verification with backoff. */
@@ -285,6 +311,16 @@ export interface WebhookRejectionRow {
   received_at: string;
 }
 
+/** M7b: append-only audit entry, scoped to a merchant workspace. */
+export interface AuditRow extends Scope {
+  actor: string;
+  action: string;
+  entity: string;
+  previous: unknown;
+  new: unknown;
+  at: string;
+}
+
 export interface BreakerEventRow {
   event_id: string;
   processor_id: ProviderId;
@@ -298,6 +334,8 @@ export interface BreakerEventRow {
   window: unknown;
   cooldown_ms: number;
   occurred_at: string;
+  /** M7b: run whose clock produced the transition (null = untagged service). */
+  run_id?: string | null;
 }
 
 export interface HealthWindowRow {
@@ -318,6 +356,11 @@ export interface HealthWindowRow {
 export interface PaymentStore {
   findApiKeyByHash(hash: string): Promise<ApiKeyRow | null>;
   getCredential(scope: Scope, credentialId: string): Promise<CredentialRow | null>;
+  /** M7b: synthetic credential metadata for the console pickers (ordered by id). */
+  listCredentials(
+    scope: Scope,
+    q: { status?: CredentialRow["status"]; limit: number },
+  ): Promise<CredentialRow[]>;
 
   /** Atomically insert the operation, or return the existing one with the same key. */
   claimOperation(op: OperationRow): Promise<ClaimResult>;
@@ -334,7 +377,8 @@ export interface PaymentStore {
   /** Extend this owner's lease; false if the lease was lost (taken over or completed). */
   renewLease(operationId: string, owner: string, until: string): Promise<boolean>;
   /** In-progress operations whose lease expired before `now` (system recovery; unscoped). */
-  listExpiredOperations(now: string, limit: number): Promise<OperationRow[]>;
+  /** Only operations of `runId` (null = untagged): each run recovers with its own clock. */
+  listExpiredOperations(now: string, limit: number, runId?: string | null): Promise<OperationRow[]>;
   /** CAS takeover of an expired lease. */
   takeOverLease(operationId: string, owner: string, now: string, until: string): Promise<boolean>;
   /** Delete an in-progress operation that never created anything (safe to retry the key). */
@@ -354,7 +398,8 @@ export interface PaymentStore {
 
   /** Open (or keep open) one queue item per payment + kind. */
   enqueueUnresolved(row: UnresolvedRow): Promise<void>;
-  listDueUnresolved(now: string, limit: number): Promise<UnresolvedRow[]>;
+  /** Only items whose payment belongs to `runId` (null = untagged). */
+  listDueUnresolved(now: string, limit: number, runId?: string | null): Promise<UnresolvedRow[]>;
   updateUnresolved(
     itemId: string,
     patch: Partial<Pick<UnresolvedRow, "status" | "checks" | "next_check_at" | "resolution">>,
@@ -407,6 +452,7 @@ export interface PaymentStore {
   ): Promise<void>;
   listProviderEvents(filter: {
     statuses?: ProviderEventStatus[];
+    payment_id?: string;
     limit: number;
   }): Promise<ProviderEventRow[]>;
   /** received/failed events whose next attempt is due. */
@@ -416,8 +462,26 @@ export interface PaymentStore {
   recordWebhookRejection(row: WebhookRejectionRow): Promise<void>;
   countWebhookRejections(): Promise<Record<string, number>>;
   insertBreakerEvents(rows: BreakerEventRow[]): Promise<void>;
-  listBreakerEvents(limit: number): Promise<BreakerEventRow[]>;
+  /** M7b: append an audit entry (append-only; never updated or deleted). */
+  appendAudit(row: AuditRow): Promise<void>;
+  /** M7b: newest first, this workspace only. */
+  listAudit(scope: Scope, limit: number): Promise<AuditRow[]>;
+  /** Newest first. `runId` given (incl. null) = only that run's transitions; omitted = all. */
+  listBreakerEvents(limit: number, runId?: string | null): Promise<BreakerEventRow[]>;
   insertHealthWindows(rows: HealthWindowRow[]): Promise<void>;
+
+  // ---- M7: analytics, runs, users
+  /** One scoped query for analytics facts (payments + credential metadata + attempts). */
+  listPaymentFacts(scope: Scope, q: FactQuery): Promise<PaymentFact[]>;
+  listCaptures(scope: Scope, paymentId: string): Promise<CaptureRow[]>;
+  listOperationsForPayment(scope: Scope, paymentId: string): Promise<OperationRow[]>;
+  insertRun(row: RunRow): Promise<void>;
+  completeRun(runId: string, manifest: Record<string, unknown>, at: string): Promise<void>;
+  listRuns(scope: Scope): Promise<RunRow[]>;
+  getRun(scope: Scope, runId: string): Promise<RunRow | null>;
+  insertUser(row: UserRow): Promise<void>;
+  getUser(userId: string): Promise<UserRow | null>;
+  listUsers(scope: Scope): Promise<UserRow[]>;
 
   insertCapture(row: CaptureRow): Promise<void>;
   updateCapture(

@@ -1,16 +1,16 @@
 import type { ReactNode } from "react";
+import "./globals.css";
 
 export const metadata = {
   title: "RailIQ (simulation)",
-  description: "RailIQ — non-production payment orchestration research prototype",
+  description:
+    "RailIQ — non-production payment orchestration research prototype (synthetic data only)",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body style={{ fontFamily: "system-ui, sans-serif", margin: "2rem", maxWidth: 720 }}>
-        {children}
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

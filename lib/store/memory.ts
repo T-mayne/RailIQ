@@ -1,3 +1,10 @@
+import {
+  MAX_FACTS,
+  outcomeFromEvents,
+  toFact,
+  type FactQuery,
+  type PaymentFact,
+} from "../analytics/facts.ts";
 import type { ProviderId } from "../payments/types.ts";
 import type { RoutingPolicyRow } from "../policies/policy.ts";
 import {
@@ -14,6 +21,7 @@ import {
   type ApiKeyRow,
   type AttemptPatch,
   type AttemptRow,
+  type AuditRow,
   type CaptureRow,
   type ClaimResult,
   type CredentialRow,
@@ -22,11 +30,14 @@ import {
   type PaymentRow,
   type PaymentStore,
   type RoutingDecisionRow,
+  type RunRow,
+  type UserRow,
   type Scope,
   type TransitionInput,
 } from "./types.ts";
 
 const clone = <T>(x: T): T => structuredClone(x);
+const credKey = (scope: Scope, id: string) => `${scope.merchant_id}:${scope.environment}:${id}`;
 const inScope = (row: Scope, scope: Scope) =>
   row.merchant_id === scope.merchant_id && row.environment === scope.environment;
 
@@ -54,15 +65,8 @@ export class MemoryPaymentStore implements PaymentStore {
   private readonly policies = new Map<string, RoutingPolicyRow>();
   private readonly unresolved = new Map<string, UnresolvedRow>();
   private readonly guardEvents: GuardEventRow[] = [];
-  /** Audit trail (policy activations). */
-  readonly audit: Array<{
-    actor: string;
-    action: string;
-    entity: string;
-    previous: unknown;
-    new: unknown;
-    at: string;
-  }> = [];
+  /** Audit trail (append-only). */
+  readonly audit: AuditRow[] = [];
 
   private opById(id: string): OperationRow | undefined {
     for (const op of this.operations.values()) if (op.operation_id === id) return op;
@@ -90,6 +94,20 @@ export class MemoryPaymentStore implements PaymentStore {
     if (!c) return null;
     const { merchant_id: _m, environment: _e, ...row } = clone(c);
     return row;
+  }
+
+  async listCredentials(
+    scope: Scope,
+    q: { status?: CredentialRow["status"]; limit: number },
+  ): Promise<CredentialRow[]> {
+    return [...this.credentials.values()]
+      .filter((c) => inScope(c, scope) && (!q.status || c.status === q.status))
+      .sort((a, b) => a.credential_id.localeCompare(b.credential_id))
+      .slice(0, q.limit)
+      .map((c) => {
+        const { merchant_id: _m, environment: _e, ...row } = clone(c);
+        return row;
+      });
   }
 
   async claimOperation(op: OperationRow): Promise<ClaimResult> {
@@ -144,11 +162,18 @@ export class MemoryPaymentStore implements PaymentStore {
     return true;
   }
 
-  async listExpiredOperations(now: string, limit: number): Promise<OperationRow[]> {
+  async listExpiredOperations(
+    now: string,
+    limit: number,
+    runId: string | null = null,
+  ): Promise<OperationRow[]> {
     return [...this.operations.values()]
       .filter(
         (o) =>
-          o.status === "in_progress" && o.lease_expires_at !== null && o.lease_expires_at < now,
+          o.status === "in_progress" &&
+          o.lease_expires_at !== null &&
+          o.lease_expires_at < now &&
+          (o.run_id ?? null) === runId,
       )
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .slice(0, limit)
@@ -229,11 +254,12 @@ export class MemoryPaymentStore implements PaymentStore {
     if (current) Object.assign(current, { status: "archived", archived_at: at });
     Object.assign(target, { status: "active", activated_by: actor, activated_at: at });
     this.audit.push({
+      ...scope,
       actor,
       action: "routing_policy.activate",
       entity: policyId,
-      previous: current?.policy_id ?? null,
-      new: policyId,
+      previous: { active: current?.policy_id ?? null },
+      new: { active: policyId },
       at,
     });
     return { archived: current?.policy_id ?? null };
@@ -247,9 +273,18 @@ export class MemoryPaymentStore implements PaymentStore {
     this.unresolved.set(row.item_id, clone(row));
   }
 
-  async listDueUnresolved(now: string, limit: number): Promise<UnresolvedRow[]> {
+  async listDueUnresolved(
+    now: string,
+    limit: number,
+    runId: string | null = null,
+  ): Promise<UnresolvedRow[]> {
     return [...this.unresolved.values()]
-      .filter((u) => u.status === "open" && u.next_check_at <= now)
+      .filter(
+        (u) =>
+          u.status === "open" &&
+          u.next_check_at <= now &&
+          (this.paymentRunId(u.payment_id) ?? null) === runId,
+      )
       .sort((a, b) => a.next_check_at.localeCompare(b.next_check_at))
       .slice(0, limit)
       .map(clone);
@@ -316,6 +351,23 @@ export class MemoryPaymentStore implements PaymentStore {
       payments_multi_authorized: [...auth.values()].filter((n) => n > 1).length,
       orders_multi_payment: [...orders.values()].filter((n) => n > 1).length,
     };
+  }
+
+  async appendAudit(row: AuditRow): Promise<void> {
+    this.audit.push(clone(row));
+  }
+
+  async listAudit(scope: Scope, limit: number): Promise<AuditRow[]> {
+    return this.audit
+      .filter((a) => inScope(a, scope))
+      .map((a, i) => ({ a, i }))
+      .sort((x, y) => y.a.at.localeCompare(x.a.at) || y.i - x.i)
+      .slice(0, limit)
+      .map(({ a }) => clone(a));
+  }
+
+  private paymentRunId(paymentId: string): string | null {
+    return this.payments.get(paymentId)?.run_id ?? null;
   }
 
   async getPayment(scope: Scope, paymentId: string): Promise<PaymentRow | null> {
@@ -436,10 +488,12 @@ export class MemoryPaymentStore implements PaymentStore {
 
   async listProviderEvents(filter: {
     statuses?: ProviderEventStatus[];
+    payment_id?: string;
     limit: number;
   }): Promise<ProviderEventRow[]> {
     return [...this.providerEvents.values()]
       .filter((e) => !filter.statuses || filter.statuses.includes(e.processing_status))
+      .filter((e) => !filter.payment_id || e.payment_id === filter.payment_id)
       .sort(
         (a, b) =>
           a.received_at.localeCompare(b.received_at) || a.event_id.localeCompare(b.event_id),
@@ -489,8 +543,9 @@ export class MemoryPaymentStore implements PaymentStore {
     this.breakerEvents.push(...rows.map(clone));
   }
 
-  async listBreakerEvents(limit: number): Promise<BreakerEventRow[]> {
+  async listBreakerEvents(limit: number, runId?: string | null): Promise<BreakerEventRow[]> {
     return [...this.breakerEvents]
+      .filter((e) => runId === undefined || (e.run_id ?? null) === runId)
       .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
       .slice(0, limit)
       .map(clone);
@@ -498,6 +553,104 @@ export class MemoryPaymentStore implements PaymentStore {
 
   async insertHealthWindows(rows: HealthWindowRow[]): Promise<void> {
     this.healthWindows.push(...rows.map(clone));
+  }
+
+  // ---------------------------------------------------------------- M7 analytics / runs / users
+  private readonly runs = new Map<string, RunRow>();
+  private readonly users = new Map<string, UserRow>();
+
+  async listPaymentFacts(scope: Scope, q: FactQuery): Promise<PaymentFact[]> {
+    const limit = Math.min(q.limit ?? MAX_FACTS, MAX_FACTS);
+    const pays = [...this.payments.values()]
+      .filter((p) => inScope(p, scope))
+      .filter((p) => (!q.from || p.created_at >= q.from) && (!q.to || p.created_at < q.to))
+      .filter((p) => !q.run_id || p.run_id === q.run_id)
+      .sort(
+        (a, b) =>
+          a.created_at.localeCompare(b.created_at) || a.payment_id.localeCompare(b.payment_id),
+      );
+    if (pays.length > limit)
+      throw new Error(`fact query exceeds ${limit} payments; narrow the period`);
+    const atts = new Map<string, AttemptRow[]>();
+    for (const a of this.attempts.values()) {
+      const l = atts.get(a.payment_id);
+      if (l) l.push(a);
+      else atts.set(a.payment_id, [a]);
+    }
+    const evs = new Map<string, PaymentEventRow[]>();
+    for (const e of this.events) {
+      const l = evs.get(e.payment_id);
+      if (l) l.push(e);
+      else evs.set(e.payment_id, [e]);
+    }
+    return pays.map((p) => {
+      const cred = this.credentials.get(credKey(scope, p.credential_id));
+      const firstDecision = this.decisions.find(
+        (d) => d.payment_id === p.payment_id && d.attempt_context === "first_attempt",
+      );
+      const events = evs.get(p.payment_id) ?? [];
+      return toFact(
+        p,
+        cred,
+        firstDecision?.strategy ?? null,
+        atts.get(p.payment_id) ?? [],
+        outcomeFromEvents(events),
+      );
+    });
+  }
+
+  async listCaptures(scope: Scope, paymentId: string): Promise<CaptureRow[]> {
+    const p = this.payments.get(paymentId);
+    if (!p || !inScope(p, scope)) return [];
+    return [...this.captures.values()]
+      .filter((c) => c.payment_id === paymentId)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map(clone);
+  }
+
+  async listOperationsForPayment(scope: Scope, paymentId: string): Promise<OperationRow[]> {
+    return [...this.operations.values()]
+      .filter((o) => o.payment_id === paymentId && inScope(o, scope))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map(clone);
+  }
+
+  async insertRun(row: RunRow): Promise<void> {
+    if (this.runs.has(row.run_id)) throw new Error(`run ${row.run_id} exists`);
+    this.runs.set(row.run_id, clone(row));
+  }
+
+  async completeRun(runId: string, manifest: Record<string, unknown>, at: string): Promise<void> {
+    const r = this.runs.get(runId);
+    if (!r) throw new Error(`no run ${runId}`);
+    if (r.completed_at) throw new Error("run identity is immutable");
+    r.manifest = clone(manifest);
+    r.completed_at = at;
+  }
+
+  async listRuns(scope: Scope): Promise<RunRow[]> {
+    return [...this.runs.values()]
+      .filter((r) => inScope(r, scope))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map(clone);
+  }
+
+  async getRun(scope: Scope, runId: string): Promise<RunRow | null> {
+    const r = this.runs.get(runId);
+    return r && inScope(r, scope) ? clone(r) : null;
+  }
+
+  async insertUser(row: UserRow): Promise<void> {
+    this.users.set(row.user_id, clone(row));
+  }
+
+  async getUser(userId: string): Promise<UserRow | null> {
+    const u = this.users.get(userId);
+    return u ? clone(u) : null;
+  }
+
+  async listUsers(scope: Scope): Promise<UserRow[]> {
+    return [...this.users.values()].filter((u) => inScope(u, scope)).map(clone);
   }
 
   async insertCapture(row: CaptureRow): Promise<void> {

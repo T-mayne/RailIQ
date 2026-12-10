@@ -2,7 +2,7 @@
   "name": "railiq",
   "version": "0.1.0",
   "private": true,
-  "description": "RailIQ \u2014 simulation-first multiprocessor payment orchestration research prototype (Rail Analysis Labs, Experiment 001). Non-production.",
+  "description": "RailIQ — simulation-first multiprocessor payment orchestration research prototype (Rail Analysis Labs, Experiment 001). Non-production.",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -14,6 +14,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
     "build": "tsc -p tsconfig.build.json && next build",
     "demo": "tsx scripts/demo-phase1.ts",
     "generate": "tsx scripts/generate-dataset.ts",
@@ -37,7 +38,8 @@
     "report:duplicates": "tsx scripts/report-duplicates.ts",
     "health": "tsx scripts/health.ts",
     "events": "tsx scripts/events.ts",
-    "demo:outage": "tsx scripts/outage-demo.ts"
+    "demo:outage": "tsx scripts/outage-demo.ts",
+    "populate": "tsx scripts/populate.ts"
   },
   "dependencies": {
     "next": "16.5.1",
@@ -49,6 +51,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

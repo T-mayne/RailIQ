@@ -8,7 +8,14 @@ import { PAYMENT_STATUSES } from "../../lib/payments/state-machine.ts";
  * routes, status enums and error codes.
  */
 const yaml = readFileSync("docs/openapi/openapi.yaml", "utf8");
-const api = readFileSync("lib/api/payments-api.ts", "utf8");
+const api = [
+  "lib/api/payments-api.ts",
+  "lib/api/read-api.ts",
+  "lib/api/ops-api.ts",
+  "lib/api/http.ts",
+]
+  .map((f) => readFileSync(f, "utf8"))
+  .join("\n");
 
 function enumBlock(after: string): string[] {
   const i = yaml.indexOf(after);
@@ -20,7 +27,7 @@ function enumBlock(after: string): string[] {
     .filter(Boolean);
 }
 
-describe("OpenAPI conformance (implemented /payments routes)", () => {
+describe("OpenAPI conformance (implemented routes)", () => {
   it("documents every implemented route and method", () => {
     for (const [path, method] of [
       ["/payments:", "post:"],
@@ -30,6 +37,21 @@ describe("OpenAPI conformance (implemented /payments routes)", () => {
       ["/payments/{payment_id}/cancel:", "post:"],
       ["/payments/{payment_id}/authentication:", "post:"],
       ["/webhooks/providers/{provider}:", "post:"],
+      ["/payments/{payment_id}/trace:", "get:"],
+      ["/analytics/summary:", "get:"],
+      ["/analytics/breakdown:", "get:"],
+      ["/analytics/definitions:", "get:"],
+      ["/runs:", "get:"],
+      ["/session:", "post:"],
+      ["/me:", "get:"],
+      ["/processors:", "get:"],
+      ["/simulation/conditions:", "get:"],
+      ["/routing/policies:", "get:"],
+      ["/routing/policies/{policy_id}/activate:", "post:"],
+      ["/routing/policies/{policy_id}/rollback:", "post:"],
+      ["/routing/preview:", "post:"],
+      ["/audit:", "get:"],
+      ["/credentials:", "get:"],
     ] as const) {
       const i = yaml.indexOf(`\n  ${path}\n`);
       expect(i, path).toBeGreaterThan(-1);

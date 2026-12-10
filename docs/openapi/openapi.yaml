@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: RailIQ Merchant API (simulation)
-  version: 0.5.0
-  summary: RailIQ unified payment API. The /payments endpoints are implemented (M3); all other paths are design-only.
+  version: 0.7.0
+  summary: RailIQ unified payment API. Payments, webhooks, analytics, runs and session endpoints are implemented (M3–M7); /processors, /routing, /experiments and refunds are design-only.
   description: |
     Non-production research prototype. Synthetic data and simulated processors only.
     All amounts are integer minor units. A 2xx response is not proof of authorization;
@@ -12,6 +12,7 @@ servers:
     description: Local development (from M3)
 security:
   - bearerAuth: []
+  - sessionCookie: []
 tags:
   - name: Payments
   - name: Processors
@@ -19,6 +20,7 @@ tags:
   - name: Experiments
   - name: Analytics
   - name: Webhooks
+  - name: Session
 paths:
   /payments:
     post:
@@ -61,6 +63,44 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+    get:
+      tags: [Payments]
+      operationId: listPayments
+      summary: Filtered payment list (newest first), KPI drill-downs and CSV export (M7)
+      parameters:
+        - $ref: "#/components/parameters/AnalyticsFilter"
+        - name: drill
+          in: query
+          description: Keep only payments in a KPI numerator set
+          schema:
+            type: string
+            enum:
+              [
+                routed,
+                not_routed,
+                eligible,
+                authorized,
+                first_attempt_authorized,
+                retried,
+                recovered,
+                pending,
+                duplicate,
+                captured,
+                ever_unknown,
+              ]
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 500, default: 50 },
+          }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        "200":
+          description: "`{data, total, next_cursor, drill}`, or text/csv of every matching row when format=csv (ignores limit/cursor; export permission)"
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /payments/{payment_id}:
     get:
       tags: [Payments]
@@ -254,6 +294,113 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
+  /payments/{payment_id}/trace:
+    get:
+      tags: [Payments]
+      operationId: getPaymentTrace
+      summary: Full trace — decisions, attempts, timeline offsets, webhooks, captures, operations (M7)
+      parameters:
+        - { name: payment_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Trace with `t_ms` offsets from payment creation }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /analytics/summary:
+    get:
+      tags: [Analytics]
+      operationId: analyticsSummary
+      summary: Central metrics (definitions at /analytics/definitions) over the filtered payments (M7)
+      parameters:
+        - $ref: "#/components/parameters/AnalyticsFilter"
+      responses:
+        "200":
+          {
+            description: "`{filter, sample, summary, duplicates_scope_wide, unresolved_scope_wide, margin_bps, generated_at}`",
+          }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /analytics/breakdown:
+    get:
+      tags: [Analytics]
+      operationId: analyticsBreakdown
+      summary: Payment-level or attempt-level breakdowns with sample sizes and Wilson intervals (M7)
+      parameters:
+        - name: by
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              [
+                processor,
+                country,
+                region,
+                network,
+                funding_type,
+                currency,
+                strategy,
+                status,
+                failure_reason,
+                decline_reason,
+                day,
+                hour,
+                traffic_hour,
+                traffic_day,
+              ]
+        - $ref: "#/components/parameters/AnalyticsFilter"
+      responses:
+        "200": { description: "`{by, filter, sample, rows}`" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /analytics/definitions:
+    get:
+      tags: [Analytics]
+      operationId: analyticsDefinitions
+      summary: Metric registry — numerator, denominator, unit, counting basis, caveats (M7)
+      responses:
+        "200": { description: "`{metrics}`" }
+  /runs:
+    get:
+      tags: [Analytics]
+      operationId: listRuns
+      summary: Data runs (live traffic, populate runs; experiments in M8)
+      responses:
+        "200": { description: "`{data: Run[]}`" }
+  /session:
+    post:
+      tags: [Session]
+      operationId: signIn
+      summary: Local demo sign-in as a seeded synthetic user (no password; local only)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties: { user_id: { type: string, pattern: "^usr_[a-z0-9_]+$" } }
+      responses:
+        "200": { description: Sets the railiq_session cookie }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { description: Sessions not configured }
+    delete:
+      tags: [Session]
+      operationId: signOut
+      summary: Clear the session cookie
+      security: []
+      responses:
+        "200": { description: Cookie cleared }
+  /me:
+    get:
+      tags: [Session]
+      operationId: whoAmI
+      summary: Current principal, role, scope and permissions
+      responses:
+        "200": { description: "`{kind, role, user, scope, permissions}`" }
+        "401": { $ref: "#/components/responses/Error" }
   /payments/{payment_id}/refunds:
     post:
       tags: [Payments]
@@ -278,38 +425,145 @@ paths:
     get:
       tags: [Processors]
       operationId: listProcessors
+      summary: Accounts, capabilities, current pricing agreement, live breaker state, incident log (M7b)
+      description: >
+        Configuration comes from the versioned capability registry and pricing book. `health` is
+        this server's in-memory breaker state; `breaker_events` are only the transitions produced by
+        this server's own run. `simulation` (presets, active windows, unavailable controls) is present
+        only in the simulation environment.
       responses:
-        "200": { description: Processor accounts and configured capabilities }
-  /processors/health:
+        "200": { description: "`{versions, processors[], breaker_events[], simulation?}`" }
+        "401": { $ref: "#/components/responses/Error" }
+  /simulation/conditions:
     get:
       tags: [Processors]
-      operationId: getProcessorHealth
+      operationId: listSimulationConditions
+      summary: Active simulated processor conditions (simulation environment only)
       responses:
-        "200": { description: Health snapshot and circuit-breaker state per account }
-  /processors/{processor_id}/simulate-outage:
+        "200": { description: "`{active: [{provider, name, start, end}]}`" }
+        "404": { $ref: "#/components/responses/Error" }
     post:
       tags: [Processors]
-      operationId: simulateOutage
-      summary: Simulation-only. Rejected in sandbox environment.
-      parameters:
-        - name: processor_id
-          in: path
-          required: true
-          schema: { type: string }
+      operationId: startSimulationCondition
+      summary: "Admin: start a simulated outage, degradation or slowdown. Audited."
+      description: Changes real routing through the breaker (health_blocked exclusions); never touches a real provider.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, preset]
+              additionalProperties: false
+              properties:
+                provider: { type: string, enum: [psp_a, psp_b, psp_c, "*"] }
+                preset: { type: string, enum: [outage, degraded, slow] }
+                duration_s: { type: integer, minimum: 10, maximum: 86400, default: 600 }
       responses:
-        "200": { description: Scenario updated }
+        "201": { description: "`{started}`" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Processors]
+      operationId: clearSimulationConditions
+      summary: "Admin: clear all simulated conditions. Audited."
+      responses:
+        "200": { description: "`{cleared}`" }
         "403": { $ref: "#/components/responses/Error" }
   /routing/policies:
     get:
       tags: [Routing]
       operationId: listPolicies
+      summary: Policy versions (newest first), the effective policy and the locked mandatory rules
       responses:
-        "200": { description: Policy versions }
+        "200": { description: "`{data: RoutingPolicy[], effective, locked_rules[]}`" }
     post:
       tags: [Routing]
       operationId: createPolicyDraft
+      summary: "Analyst/admin: create a validated draft version (never active on creation). Audited."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Strategy, retry, margin, allowed processors, rules, notes; validated against the capability registry
       responses:
-        "201": { description: Draft policy version created }
+        "201": { description: Draft policy version }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /routing/policies/{policy_id}/activate:
+    post:
+      tags: [Routing]
+      operationId: activatePolicy
+      summary: "Admin: activate a draft (archives the previous active version). Audited in the same transaction."
+      parameters:
+        - { name: policy_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "`{activated, archived}`" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /routing/policies/{policy_id}/rollback:
+    post:
+      tags: [Routing]
+      operationId: rollbackPolicy
+      summary: "Admin: copy an earlier version into a new version and activate it (history is never rewritten). Audited."
+      parameters:
+        - { name: policy_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "`{activated, archived, based_on}`" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /routing/preview:
+    post:
+      tags: [Routing]
+      operationId: previewRoute
+      summary: Score a hypothetical payment with the real routing engine; stores nothing, calls no processor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credential_id, amount_minor, currency]
+              additionalProperties: false
+              properties:
+                policy_id:
+                  { type: string, description: A stored version; default is the active policy }
+                draft: { type: object, description: An unsaved draft, validated but not stored }
+                credential_id: { type: string, pattern: "^cred_[A-Za-z0-9_]+$" }
+                amount_minor: { type: integer, minimum: 1, maximum: 100000000 }
+                currency: { $ref: "#/components/schemas/Currency" }
+      responses:
+        "200": { description: "`{evaluation, selection, health, credential, evaluated_at}`" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /audit:
+    get:
+      tags: [Routing]
+      operationId: listAudit
+      summary: Append-only audit log for this merchant and environment, newest first
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 200, default: 50 },
+          }
+      responses:
+        "200": { description: "`{data: [{actor, action, entity, previous, new, at}]}`" }
+  /credentials:
+    get:
+      tags: [Payments]
+      operationId: listCredentials
+      summary: Synthetic credential metadata (no card numbers exist) for the simulator
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [active, expired] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200": { description: "`{data: Credential[]}`" }
   /experiments:
     post:
       tags: [Experiments]
@@ -327,19 +581,51 @@ paths:
           schema: { type: string }
       responses:
         "200": { description: Status, results and reproducibility manifest }
-  /analytics/overview:
-    get:
-      tags: [Analytics]
-      operationId: getOverview
-      responses:
-        "200": { description: Overview metrics from canonical records }
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       description: Merchant test API key, scoped to merchant + environment.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: railiq_session
+      description: >-
+        M7 local demo session (synthetic users, HMAC-signed, HttpOnly, SameSite=Strict, 8 h).
+        Role-based: viewer (read, export), analyst (+ simulate), admin (+ activate, controls).
+        Cookie-authenticated mutations require a same-origin Origin header.
   parameters:
+    AnalyticsFilter:
+      name: filter
+      in: query
+      style: form
+      explode: true
+      description: >-
+        Optional filters, all ANDed: from / to (ISO datetime, to exclusive), run_id, processor,
+        status, failure_reason, country, region (NA|EU|LATAM|APAC|AFRICA), network,
+        funding_type, currency, strategy, policy_version, min_amount / max_amount (USD minor
+        units at the synthetic FX snapshot), q (payment or order id prefix). Unknown keys → 400.
+      schema:
+        type: object
+        additionalProperties: false
+        properties:
+          from: { type: string, format: date-time }
+          to: { type: string, format: date-time }
+          run_id: { type: string }
+          processor: { type: string, enum: [psp_a, psp_b, psp_c] }
+          status: { type: string }
+          failure_reason: { type: string }
+          country: { type: string }
+          region: { type: string, enum: [NA, EU, LATAM, APAC, AFRICA] }
+          network: { type: string, enum: [visa, mastercard, amex] }
+          funding_type: { type: string, enum: [credit, debit, prepaid] }
+          currency: { type: string }
+          strategy: { type: string }
+          policy_version: { type: string }
+          min_amount: { type: integer, minimum: 0 }
+          max_amount: { type: integer, minimum: 0 }
+          q: { type: string }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -379,7 +665,12 @@ components:
           { type: string, enum: [manual], default: manual, description: automatic capture is V2 }
         metadata:
           type: object
-          description: String values only; card-number-like values are rejected (422 sensitive_data_rejected)
+          description: >
+            String values only; card-number-like values are rejected (422 sensitive_data_rejected).
+            SIMULATION ONLY: `simulation_scenario` (provider_outage, technical_failure,
+            insufficient_funds, suspected_fraud, authentication_required, timeout_after_approval,
+            request_lost) binds a scenario to this one payment before its first authorization; it is
+            recorded on the payment's created event. Rejected outside the simulation environment.
           additionalProperties: { type: string, maxLength: 500 }
     Payment:
       type: object
@@ -456,92 +747,6 @@ components:
         latency_ms: { type: [integer, "null"] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-    Error:
-      description: Structured error
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
-  schemas:
-    Currency:
-      type: string
-      description: JPY and KWD exist to prove exponent handling; no processor account accepts them, so they return no_eligible_route.
-      enum: [USD, GBP, EUR, BRL, INR, GHS, JPY, KWD]
-    CreatePaymentRequest:
-      type: object
-      required: [order_id, amount_minor, currency, credential_id]
-      additionalProperties: false
-      properties:
-        order_id: { type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9_.:-]+$" }
-        amount_minor: { type: integer, minimum: 1, maximum: 1000000000000 }
-        currency: { $ref: "#/components/schemas/Currency" }
-        credential_id: { type: string, pattern: "^cred_[A-Za-z0-9_]+$" }
-        capture_method:
-          { type: string, enum: [manual], default: manual, description: automatic capture is V2 }
-        metadata:
-          type: object
-          description: String values only; card-number-like values are rejected (422 sensitive_data_rejected)
-          additionalProperties: { type: string, maxLength: 500 }
-    Payment:
-      type: object
-      required: [id, object, status, amount_minor, currency, amount_captured_minor, environment]
-      properties:
-        id: { type: string }
-        object: { type: string, const: payment }
-        order_id: { type: string }
-        status:
-          type: string
-          enum:
-            [
-              routing,
-              authorizing,
-              requires_action,
-              authorized,
-              unknown,
-              failed,
-              capture_pending,
-              captured,
-              cancel_pending,
-              cancelled,
-              partially_refunded,
-              refunded,
-            ]
-        amount_minor: { type: integer }
-        currency: { $ref: "#/components/schemas/Currency" }
-        amount_captured_minor: { type: integer }
-        capture_method: { type: string, enum: [manual] }
-        credential_id: { type: string }
-        processor: { type: [string, "null"] }
-        active_attempt_id: { type: [string, "null"] }
-        failure_reason: { type: [string, "null"] }
-        policy_version: { type: string }
-        next_action:
-          type: object
-          description: Present on create when status is requires_action
-          properties:
-            type: { type: string, enum: [authenticate] }
-            authentication_id: { type: string }
-        operation:
-          type: object
-          description: Present on capture/cancel responses
-          properties:
-            type: { type: string, enum: [capture, cancel] }
-            outcome: { type: string, enum: [succeeded, failed, unknown] }
-            raw_code: { type: string }
-        environment: { type: string, enum: [simulation, sandbox] }
-        created_at: { type: string, format: date-time }
-        updated_at: { type: string, format: date-time }
-    Attempt:
-      type: object
-      properties:
-        id: { type: string }
-        attempt_index: { type: integer }
-        processor: { type: string }
-        outcome: { type: string, enum: [authorized, declined, requires_action, unknown, rejected] }
-        raw_code: { type: [string, "null"] }
-        normalized_reason: { type: [string, "null"] }
-        failure_class:
-          { type: [string, "null"], enum: [issuer_decline, technical, capability, null] }
-        latency_ms: { type: [integer, "null"] }
         account_id: { type: string }
         attempt_context: { type: string, enum: [first_attempt, retry] }
         estimated_fee_minor:
@@ -660,6 +865,9 @@ components:
                   authentication_unavailable,
                   no_healthy_route,
                   webhook_rejected,
+                  forbidden,
+                  forbidden_origin,
+                  result_too_large,
                   duplicate_order,
                   credential_not_found,
                   sensitive_data_rejected,
@@ -667,6 +875,7 @@ components:
                   route_not_found,
                   method_not_allowed,
                   invalid_state,
+                  policy_not_found,
                   partial_capture_not_supported,
                   no_eligible_route,
                   database_not_configured,

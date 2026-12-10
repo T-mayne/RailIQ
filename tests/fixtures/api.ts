@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DEMO_USERS, SESSION_COOKIE, signSession } from "../../lib/auth/session.ts";
 import postgres from "postgres";
 import { BREAKER_V1, type BreakerConfig } from "../../lib/health/breaker.ts";
 import { HealthMonitor } from "../../lib/health/monitor.ts";
@@ -28,6 +29,8 @@ import { HiddenWorld } from "../../simulator/hidden/world.ts";
 import { SimulatedProcessor } from "../../simulator/processor-behaviors/simulated-processor.ts";
 import type { Injection, Scenario } from "../../simulator/scenarios/scenario.ts";
 import { smallPopulation } from "./world.ts";
+import type { SimulationControls } from "../../lib/api/ops-api.ts";
+import { CONDITION_PRESET_DEFS, SCENARIO_INJECTIONS } from "../../simulator/runtime/controls.ts";
 
 export const NOVA: Scope = { merchant_id: "merchant_nova", environment: "simulation" };
 export const OTHER: Scope = { merchant_id: "merchant_other", environment: "simulation" };
@@ -68,7 +71,7 @@ async function seedPostgres(
     await sql`truncate merchants, api_keys, customers, credentials, payments, payment_attempts,
       payment_events, captures, operations, audit_logs, routing_decisions, routing_policies,
       unresolved_operations, idempotency_guard_events, provider_events, webhook_rejections,
-      circuit_breaker_events, health_windows restart identity cascade`;
+      circuit_breaker_events, health_windows, runs, app_users restart identity cascade`;
     for (const m of [NOVA, OTHER]) {
       await sql`insert into merchants (merchant_id, name, margin_bps, config_version)
         values (${m.merchant_id}, ${m.merchant_id}, 3000, 'test')`;
@@ -136,6 +139,14 @@ export function policyRow(
   };
 }
 
+/** Synthetic session-signing secret for tests only. */
+export const TEST_SESSION_SECRET = "sess_test_synthetic_not_a_secret_0000000000000";
+
+/** A signed session cookie header for a seeded test user. */
+export function sessionHeader(h: Harness, userId: string): string {
+  return `${SESSION_COOKIE}=${signSession(userId, TEST_SESSION_SECRET, h.clock.now().getTime())}`;
+}
+
 export interface HarnessOptions {
   credentialCount?: number;
   model?: EstimatorModel;
@@ -145,6 +156,8 @@ export interface HarnessOptions {
   health?: boolean | BreakerConfig;
   /** M6: scenario windows (outages, degradation) for the simulated providers. */
   windows?: ConditionWindow[];
+  /** M7: tag this service's payments and operations with a run (created by the harness). */
+  runId?: string;
 }
 
 /** Synthetic webhook signing secrets used by the harness (not real credentials). */
@@ -227,9 +240,73 @@ export async function makeHarness(
     psp_b: new SimulatedProcessor({ providerId: "psp_b", world, clock }),
     psp_c: new SimulatedProcessor({ providerId: "psp_c", world, clock }),
   };
+  // M7b: the same SimulationControls port the server wires, over the harness world. Scenario
+  // injections are bound to one payment's FIRST authorization (as in simulator/runtime).
+  const bound = new Map<string, Injection>();
+  for (const [pid, proc] of Object.entries(processors) as Array<[ProviderId, SimulatedProcessor]>) {
+    const original = proc.authorize.bind(proc);
+    proc.authorize = (request) => {
+      const inj = request.authentication ? undefined : bound.get(request.merchant_reference);
+      if (inj) {
+        bound.delete(request.merchant_reference);
+        scenario.injections![request.merchant_reference] = {
+          ...(scenario.injections![request.merchant_reference] ?? {}),
+          [pid]: inj,
+        };
+      }
+      return original(request);
+    };
+  }
+  scenario.windows ??= [];
+  const nowIso = () => clock.now().toISOString();
+  const simulation: SimulationControls = {
+    activeWindows: () =>
+      scenario
+        .windows!.filter((w) => w.start <= nowIso() && w.end > nowIso())
+        .map((w) => ({
+          name: w.name,
+          provider: w.provider as never,
+          start: w.start,
+          end: w.end,
+        })),
+    startCondition: (provider, preset, durationMs) => {
+      const w: ConditionWindow = {
+        name: `manual_${preset}`,
+        provider,
+        start: nowIso(),
+        end: new Date(clock.now().getTime() + durationMs).toISOString(),
+        conditions: CONDITION_PRESET_DEFS[preset],
+      };
+      scenario.windows!.push(w);
+      return { name: w.name, provider, start: w.start, end: w.end };
+    },
+    clearConditions: () => {
+      let n = 0;
+      for (const w of scenario.windows!)
+        if (w.end > nowIso()) {
+          w.end = nowIso();
+          n++;
+        }
+      return n;
+    },
+    bindScenario: (paymentId, s) => bound.set(paymentId, SCENARIO_INJECTIONS[s]),
+  };
   const queued: string[] = [];
   let counter = 0;
   if (policy) await store.insertPolicy(policyRow(NOVA, 1, policy, "active"));
+  if (o.runId) {
+    await store.insertRun({
+      ...NOVA,
+      run_id: o.runId,
+      kind: "experiment",
+      label: "harness run",
+      scenario: null,
+      seed: null,
+      manifest: {},
+      created_at: clock.now().toISOString(),
+      completed_at: null,
+    });
+  }
   let armed: { point: FaultPoint; remaining: number } | null = null;
   const health = o.health
     ? new HealthMonitor(
@@ -261,6 +338,9 @@ export async function makeHarness(
     customerAuthentication: (p, id, succeed) => processors[p].completeAuthentication(id, succeed),
     ...(health ? { health } : {}),
     webhookSecrets: TEST_WEBHOOK_SECRETS,
+    sessionSecret: TEST_SESSION_SECRET,
+    simulation,
+    ...(o.runId ? { runId: o.runId } : {}),
     faults: (point) => {
       if (armed && armed.point === point && --armed.remaining === 0) {
         armed = null;
@@ -269,6 +349,22 @@ export async function makeHarness(
     },
   });
   const handler = service.handle;
+  for (const u of DEMO_USERS) {
+    await store.insertUser({
+      ...NOVA,
+      ...u,
+      created_at: clock.now().toISOString(),
+      disabled_at: null,
+    });
+  }
+  await store.insertUser({
+    ...OTHER,
+    user_id: "usr_other_admin",
+    display_name: "Other merchant admin",
+    role: "admin",
+    created_at: clock.now().toISOString(),
+    disabled_at: null,
+  });
 
   const deliverWebhooks = async () => {
     const out: Array<{ envelope: DeliveryEnvelope; status: number; body: unknown }> = [];
