@@ -1,0 +1,116 @@
+# RailIQ — Data Dictionary
+
+Source: [spec](spec/MASTER_SPEC.md) §05, §07–08. Sections marked **M1** exist in code today
+(TypeScript/Zod, in-memory). Sections marked **planned** are the PostgreSQL design for M3+;
+migrations will be generated from this document and it will be updated to match.
+
+Conventions (all tables): `id` text with synthetic prefix; `merchant_id` and `environment`
+(`simulation | sandbox | test | demo`) on every merchant-scoped row; experiment rows add
+`run_id`; `created_at`/`updated_at` `timestamptz` in UTC; money as `bigint` minor units +
+`char(3)` currency; rates as `numeric(9,6)`; historical decision/event rows are append-only.
+
+## 1. Implemented in M1
+
+### PaymentRequest (`lib/payments/types.ts`) — canonical internal input
+
+| Field                  | Type                       | Notes                                                     |
+| ---------------------- | -------------------------- | --------------------------------------------------------- |
+| payment_id             | `pay_\d+`                  | Sequential in arrival order                               |
+| merchant_id            | `merchant_*`               | `merchant_nova`                                           |
+| customer_id            | `cus_*`                    | Persistent synthetic customer                             |
+| credential_id          | `cred_*`                   | Synthetic credential (no PAN)                             |
+| amount_minor           | int > 0                    | Presentment currency minor units                          |
+| currency               | ISO 4217                   | USD GBP EUR BRL INR GHS (JPY, KWD supported by money lib) |
+| merchant_country       | ISO 3166 α-2               | US                                                        |
+| issuer_country         | ISO 3166 α-2               | From credential                                           |
+| card_network           | visa \| mastercard \| amex | From credential                                           |
+| funding_type           | credit \| debit \| prepaid | From credential                                           |
+| transaction_type       | customer_initiated         | V1 scope                                                  |
+| channel                | ecommerce                  | V1 scope                                                  |
+| created_at             | ISO-8601 UTC               | Virtual clock                                             |
+| amount_reporting_minor | int                        | USD value at `fx_snapshot_id` (reporting only)            |
+| reporting_currency     | USD                        |                                                           |
+| fx_snapshot_id         | text                       | e.g. `fx_synthetic_2026_11_v1`                            |
+
+### SyntheticCustomer
+
+`customer_id`, `merchant_id`, `home_country`, `created_at`. No names, emails, addresses or
+protected traits.
+
+### SyntheticCredential — pre-route metadata only
+
+| Field                                      | Notes                                     |
+| ------------------------------------------ | ----------------------------------------- |
+| credential_id, customer_id                 |                                           |
+| issuer_id, issuer_name                     | `iss_gb_a`, "Synthetic GB Issuer A"       |
+| issuer_country, card_network, funding_type | Synthetic BIN-style metadata              |
+| token_type                                 | network_token \| vault_token \| psp_token |
+| token_provider                             | Issuing provider for psp_token, else null |
+| status                                     | active \| expired (observable)            |
+| compatible_providers                       | Providers that can use this credential    |
+| supports_authentication                    | Synthetic SCA capability                  |
+
+Hidden latent conditions (blocked card, per-payment issuer condition) are **not** fields of
+the credential; they are derived inside `simulator/hidden/world.ts` only.
+
+### AttemptRecord (RailIQ side, `lib/payments/attempt-recorder.ts`)
+
+`attempt_id`, `payment_id`, `provider_id`, `provider_operation_key` (unique per provider),
+`amount_minor`, `currency`, `status` (`intent_recorded | authorized | requires_action |
+confirmed_failure | rejected_not_executed | unknown`), `provider_reference`, `raw_code`,
+`normalized_reason`, `failure_class` (`issuer_decline | technical | capability`), `latency_ms`,
+`created_at`, `updated_at`, `events[]` (`at`, `type`, `previous_status`, `new_status`, `detail`).
+
+### ProviderPaymentRecord (simulator side — independent store)
+
+`provider_reference`, `provider_operation_key`, `merchant_reference`, `credential_id`,
+`amount_minor`, `currency`, `status` (`requires_action | authorized | declined | failed |
+captured | voided | refunded | partially_refunded`), `raw_code`, `amount_authorized_minor`,
+`amount_captured_minor`, `amount_refunded_minor`, `authentication_id`, `authentication_state`,
+`created_at`, `updated_at`, `visible_at`.
+
+### Dataset export (`npm run generate`)
+
+`payments.csv` (PaymentRequest columns), `credentials.csv`, `customers.csv`, `metadata.json`
+(generator version, seed, config versions + hash, FX snapshot, CSV SHA-256, measured stats).
+
+## 2. Planned PostgreSQL schema (M3+)
+
+| Table                                              | Key fields                                                                                                                                                                                                                                   | Constraints / indexes                                                                                                                             |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| merchants                                          | id, name, reporting_currency, margin_bps, settings jsonb                                                                                                                                                                                     |                                                                                                                                                   |
+| merchant_users                                     | merchant_id, user_id, role (viewer/analyst/admin)                                                                                                                                                                                            | PK (merchant_id, user_id)                                                                                                                         |
+| customers                                          | id, merchant_id, environment, home_country                                                                                                                                                                                                   | FK merchant                                                                                                                                       |
+| credentials                                        | id, customer_id, issuer_*, network, funding, token_type, token_provider, status, compatible_providers text[], supports_authentication                                                                                                        | FK customer; no PAN columns exist                                                                                                                 |
+| processors                                         | id, adapter_type (simulated/stripe_sandbox), environment                                                                                                                                                                                     |                                                                                                                                                   |
+| processor_accounts                                 | id, merchant_id, processor_id, enabled currencies/networks, account status, regions, min/max amount, auth/capture capabilities, credential capabilities                                                                                      | FK; CHECK min ≤ max                                                                                                                               |
+| pricing_rules                                      | id, processor_account_id, version, components jsonb (pct_bps, fixed_minor, cross_border_bps, fx_bps, failed_fee_minor, auth_fee_minor, refund_fee_minor), currency, effective_from/to                                                        | immutable once active; exclusion constraint on overlapping periods                                                                                |
+| payments                                           | id, merchant_id, environment, order_id, credential_id, amount_minor, currency, status, active_attempt_id, capture_method, policy_version, idempotency_ref, created_at                                                                        | UNIQUE (merchant_id, environment, order_id); CHECK amount_minor > 0                                                                               |
+| payment_attempts                                   | id, payment_id, processor_account_id, attempt_index, provider_operation_key, provider_reference, outcome, raw_code, normalized_reason, failure_class, latency_ms, estimated_fee_minor, actual_fee_minor, status, timestamps                  | UNIQUE (processor_account_id, provider_operation_key); UNIQUE (payment_id, attempt_index); partial UNIQUE (payment_id) WHERE outcome='authorized' |
+| routing_decisions                                  | id, payment_id, attempt_id, candidates jsonb (eligible + excluded with reason codes, scores, probabilities, evidence counts, fallback level), policy_version, model_version, pricing_version, strategy, tie_break_rule, selection_propensity | append-only                                                                                                                                       |
+| routing_policies                                   | id, merchant_id, version, objective, constraints jsonb, margin_bps, retry_budget, lifecycle (draft/active/archived), activated_by/at                                                                                                         | one active per merchant+environment                                                                                                               |
+| payment_events                                     | id, payment_id, type, previous_state, new_state, source, correlation_id, occurred_at                                                                                                                                                         | append-only                                                                                                                                       |
+| provider_events                                    | id, processor_account_id, provider_event_id, sanitized_payload jsonb, signature_state, processing_status, received_at                                                                                                                        | UNIQUE (processor_account_id, provider_event_id)                                                                                                  |
+| operations                                         | id, merchant_id, environment, operation_type, idempotency_key, request_hash, lease_owner, lease_expires_at, execution_status, reconciliation_status, result_ref                                                                              | UNIQUE (merchant_id, environment, operation_type, idempotency_key)                                                                                |
+| health_events                                      | processor_account_id, region, window_start/end, observations, p50/p95/p99, error_rate, breaker_state                                                                                                                                         | index (account, window_start)                                                                                                                     |
+| captures / refunds                                 | id, payment_id, original_attempt_id, provider_operation_key, amount_minor, currency, status, timestamps                                                                                                                                      | trigger/CHECK: Σcaptures ≤ authorized; Σrefunds ≤ captured                                                                                        |
+| settlements                                        | id, processor_account_id, batch_ref, gross/fee/net minor, currency, fx_rate, report_ref, matching_state                                                                                                                                      |                                                                                                                                                   |
+| reconciliation_exceptions                          | id, type, evidence jsonb, resolution_status, reviewer, resolved_at                                                                                                                                                                           |                                                                                                                                                   |
+| experiments / experiment_runs / experiment_results | strategies, seeds, dataset hash, config/software/model versions, scenario, status, metrics jsonb, export metadata, run_id                                                                                                                    | runs isolated by run_id                                                                                                                           |
+| model_versions                                     | id, model, features, training window, evaluation jsonb, artifact_hash, activation state                                                                                                                                                      |                                                                                                                                                   |
+| audit_logs                                         | actor, action, entity, previous jsonb, new jsonb, at                                                                                                                                                                                         | append-only                                                                                                                                       |
+| api_keys                                           | id, merchant_id, environment, hashed_key, prefix, revoked_at                                                                                                                                                                                 | key stored hashed only                                                                                                                            |
+
+Relationships: merchant → payments, processor accounts, policies, experiments; processor →
+accounts → pricing rules, attempts; payment → attempts → routing decisions; payment → events,
+captures → refunds. Simulated provider-side operations are stored separately from canonical rows.
+
+## 3. Financial invariants
+
+- One payment may have many attempts but at most one intended successful authorization
+  (fail on A then succeed on B = 1 payment, 2 attempts, $100 authorized, not $200).
+- Σ captures ≤ authorized; Σ refunds ≤ captured; unknown/failed payments are never captured revenue.
+- Currencies are never summed without conversion; report original-currency totals and
+  reporting-currency totals separately.
+- Operation/attempt intent is persisted before external calls.
+- Estimated fees are never overwritten by actual fees; variance is a separate value.

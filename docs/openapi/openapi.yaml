@@ -1,0 +1,316 @@
+openapi: 3.1.0
+info:
+  title: RailIQ Merchant API (simulation)
+  version: 0.1.0-design
+  summary: Design contract for the RailIQ unified payment API. NOT YET IMPLEMENTED (planned M3).
+  description: |
+    Non-production research prototype. Synthetic data and simulated processors only.
+    All amounts are integer minor units. A 2xx response is not proof of authorization;
+    a timeout is not proof of failure. Read `status`.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local development (from M3)
+security:
+  - bearerAuth: []
+tags:
+  - name: Payments
+  - name: Processors
+  - name: Routing
+  - name: Experiments
+  - name: Analytics
+paths:
+  /payments:
+    post:
+      tags: [Payments]
+      operationId: createPayment
+      summary: Create, route and authorize a synthetic payment
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePaymentRequest" }
+      responses:
+        "201":
+          description: Created; status is authoritative at response time
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "200":
+          description: Idempotent replay of an identical request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "202":
+          description: Accepted; outcome unknown/pending. Poll or await webhook.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /payments/{payment_id}:
+    get:
+      tags: [Payments]
+      operationId: getPayment
+      parameters: [{ $ref: "#/components/parameters/PaymentId" }]
+      responses:
+        "200":
+          description: Payment
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "404": { $ref: "#/components/responses/Error" }
+  /payments/{payment_id}/attempts:
+    get:
+      tags: [Payments]
+      operationId: listAttempts
+      parameters: [{ $ref: "#/components/parameters/PaymentId" }]
+      responses:
+        "200":
+          description: Attempts with routing-decision evidence
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Attempt" }
+  /payments/{payment_id}/capture:
+    post:
+      tags: [Payments]
+      operationId: capturePayment
+      summary: Capture on the same processor/account that authorized (affinity)
+      parameters:
+        - $ref: "#/components/parameters/PaymentId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount_minor:
+                  { type: integer, minimum: 1, description: Defaults to full authorized amount }
+      responses:
+        "200":
+          description: Capture result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "409": { $ref: "#/components/responses/Error" }
+  /payments/{payment_id}/cancel:
+    post:
+      tags: [Payments]
+      operationId: cancelPayment
+      parameters:
+        - $ref: "#/components/parameters/PaymentId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Cancel result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "409": { $ref: "#/components/responses/Error" }
+  /payments/{payment_id}/refunds:
+    post:
+      tags: [Payments]
+      operationId: refundPayment
+      summary: Refund up to the captured amount (V2)
+      parameters:
+        - $ref: "#/components/parameters/PaymentId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_minor]
+              properties:
+                amount_minor: { type: integer, minimum: 1 }
+      responses:
+        "201": { description: Refund created }
+        "409": { $ref: "#/components/responses/Error" }
+  /processors:
+    get:
+      tags: [Processors]
+      operationId: listProcessors
+      responses:
+        "200": { description: Processor accounts and configured capabilities }
+  /processors/health:
+    get:
+      tags: [Processors]
+      operationId: getProcessorHealth
+      responses:
+        "200": { description: Health snapshot and circuit-breaker state per account }
+  /processors/{processor_id}/simulate-outage:
+    post:
+      tags: [Processors]
+      operationId: simulateOutage
+      summary: Simulation-only. Rejected in sandbox environment.
+      parameters:
+        - name: processor_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Scenario updated }
+        "403": { $ref: "#/components/responses/Error" }
+  /routing/policies:
+    get:
+      tags: [Routing]
+      operationId: listPolicies
+      responses:
+        "200": { description: Policy versions }
+    post:
+      tags: [Routing]
+      operationId: createPolicyDraft
+      responses:
+        "201": { description: Draft policy version created }
+  /experiments:
+    post:
+      tags: [Experiments]
+      operationId: createExperimentRun
+      responses:
+        "202": { description: Run accepted }
+  /experiments/{experiment_id}:
+    get:
+      tags: [Experiments]
+      operationId: getExperiment
+      parameters:
+        - name: experiment_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Status, results and reproducibility manifest }
+  /analytics/overview:
+    get:
+      tags: [Analytics]
+      operationId: getOverview
+      responses:
+        "200": { description: Overview metrics from canonical records }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Merchant test API key, scoped to merchant + environment.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 255 }
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema: { type: string }
+    PaymentId:
+      name: payment_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^pay_[0-9a-z_]+$" }
+  responses:
+    Error:
+      description: Structured error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Currency:
+      type: string
+      enum: [USD, GBP, EUR, BRL, INR, GHS]
+    CreatePaymentRequest:
+      type: object
+      required: [order_id, amount_minor, currency, credential_id]
+      additionalProperties: false
+      properties:
+        order_id: { type: string, maxLength: 128 }
+        amount_minor: { type: integer, minimum: 1, maximum: 1000000000000 }
+        currency: { $ref: "#/components/schemas/Currency" }
+        credential_id: { type: string, pattern: "^cred_[0-9a-z_]+$" }
+        capture_method: { type: string, enum: [manual, automatic], default: manual }
+        metadata:
+          type: object
+          additionalProperties: { type: string, maxLength: 256 }
+    Payment:
+      type: object
+      required: [id, status, amount_minor, currency, attempt_count, environment]
+      properties:
+        id: { type: string }
+        order_id: { type: string }
+        status:
+          type: string
+          enum:
+            [
+              routing,
+              authorizing,
+              requires_action,
+              authorized,
+              unknown,
+              failed,
+              capture_pending,
+              captured,
+              cancelled,
+              partially_refunded,
+              refunded,
+            ]
+        amount_minor: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+        processor: { type: [string, "null"] }
+        attempt_count: { type: integer }
+        next_action:
+          type: [object, "null"]
+          properties:
+            type: { type: string, enum: [authenticate, await_verification] }
+        environment: { type: string, enum: [simulation, sandbox] }
+        request_id: { type: string }
+    Attempt:
+      type: object
+      properties:
+        id: { type: string }
+        attempt_index: { type: integer }
+        processor: { type: string }
+        outcome: { type: string, enum: [authorized, declined, requires_action, unknown, rejected] }
+        raw_code: { type: [string, "null"] }
+        normalized_reason: { type: [string, "null"] }
+        failure_class:
+          { type: [string, "null"], enum: [issuer_decline, technical, capability, null] }
+        latency_ms: { type: [integer, "null"] }
+        routing_decision:
+          { type: object, description: Candidates, exclusions, scores, versions, propensity }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id, retryable]
+          properties:
+            code:
+              type: string
+              enum:
+                [
+                  validation_error,
+                  unauthorized,
+                  forbidden,
+                  not_found,
+                  idempotency_conflict,
+                  invalid_state_transition,
+                  no_eligible_route,
+                  rate_limited,
+                  internal_error,
+                ]
+            message: { type: string }
+            request_id: { type: string }
+            retryable: { type: boolean }
+            payment_id: { type: [string, "null"] }

@@ -1,0 +1,36 @@
+{
+  "name": "railiq",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RailIQ — simulation-first multiprocessor payment orchestration research prototype (Rail Analysis Labs, Experiment 001). Non-production.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build": "tsc -p tsconfig.build.json",
+    "demo": "tsx scripts/demo-phase1.ts",
+    "generate": "tsx scripts/generate-dataset.ts",
+    "reset": "tsx scripts/reset.ts",
+    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "prettier": "3.10.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2"
+  }
+}
