@@ -17,10 +17,12 @@ with evidence.
 
 | Milestone | Scope                                                                    | Status                         |
 | --------- | ------------------------------------------------------------------------ | ------------------------------ |
-| **M1**    | Docs, project setup, synthetic world, generator, adapter contract, PSP A | Complete (committed)           |
-| M2        | PSP B and C, event delivery, scenario library, simulator QA              | **Complete — awaiting review** |
-| M3        | Next.js, Postgres migrations, state machine, payments API, idempotency   | In progress (needs Docker)     |
-| M4–M8     | Eligibility, pricing, routing, health, UI, experiments (V1)              | Planned                        |
+| M1        | Docs, project setup, synthetic world, generator, adapter contract, PSP A | Complete (committed)           |
+| M2        | PSP B and C, event delivery, scenario library, simulator QA              | Complete (committed)           |
+| M3        | Next.js, Postgres migrations, state machine, payments API, idempotency   | Complete (committed)           |
+| M4        | Eligibility, pricing, approval estimator, decision evidence              | Complete (committed)           |
+| **M5**    | Strategies, policies, one retry, authentication, leases and recovery     | **Complete — awaiting review** |
+| M6–M8     | Health, UI, experiments (V1)                                             | Planned                        |
 | M9–M14    | ML, adaptation, Stripe sandbox, reconciliation, Copilot, deploy (V2)     | Planned                        |
 
 See [docs/BUILD_ROADMAP.md](docs/BUILD_ROADMAP.md) and
@@ -81,6 +83,9 @@ npm run db:seed    # synthetic merchant, 45,944 credentials, capability/pricing 
 npm run test:db    # full suite on an isolated railiq_test database (never touches dev data)
 npm run dev        # http://localhost:3000, API under /api/v1
 npm run smoke      # (second terminal) end-to-end calls against the running server
+npm run policy -- list            # M5: routing policy versions (create / activate / rollback)
+npm run recover                   # M5: run recovery once on the running server
+npm run report:duplicates         # M5: attempted vs prevented vs actual duplicates
 ```
 
 ```bash

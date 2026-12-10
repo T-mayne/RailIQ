@@ -3,7 +3,9 @@
  *
  *   npm run smoke            # default http://localhost:3000
  *
- * Reads DATABASE_URL and RAILIQ_TEST_API_KEY from .env.local; prints statuses, never the key.
+ * Reads DATABASE_URL, RAILIQ_TEST_API_KEY and RAILIQ_ADMIN_TOKEN from .env.local; prints
+ * statuses, never secrets. M5 adds forced failover, a lost response and authentication resume,
+ * armed through the simulation-only internal endpoint.
  */
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
@@ -95,6 +97,67 @@ const cancel = await call(
 );
 const unauth = await fetch(`${base}/api/v1/payments/${id}`).then((r) => r.status);
 
+// ---- M5: simulated faults armed through the admin-only internal endpoint (simulation only).
+const admin = async (path: string, body?: unknown) => {
+  const r = await fetch(`${base}/api/internal${path}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${env.RAILIQ_ADMIN_TOKEN}`,
+      "content-type": "application/json",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { http: r.status, json: (await r.json()) as Record<string, unknown> };
+};
+const m5Create = (n: string, i: number) =>
+  call(
+    "POST",
+    "/payments",
+    {
+      order_id: `smoke_${run}_${n}`,
+      amount_minor: 4200,
+      currency: "USD",
+      credential_id: creds[i]!.credential_id,
+    },
+    `smoke_${run}_${n}`,
+  );
+const attemptsOf = async (pid: unknown) =>
+  (
+    (await call("GET", `/payments/${pid}/attempts`)).json.data as Array<{
+      processor: string;
+      status: string;
+      attempt_context: string;
+    }>
+  ).map((a) => `${a.processor}:${a.status}:${a.attempt_context}`);
+
+await admin("/simulation/faults", { provider: "*", kind: "technical_failure" });
+const failover = await m5Create("failover", 1);
+const failoverAttempts = await attemptsOf(failover.json.id);
+
+await admin("/simulation/faults", { provider: "*", kind: "approved_then_response_lost" });
+const lost = await m5Create("lost", 2);
+const lostAttempts = await attemptsOf(lost.json.id);
+const lostVerified = await call("GET", `/payments/${lost.json.id}`);
+
+await admin("/simulation/faults", { provider: "*", kind: "authentication_required" });
+const sca = await m5Create("sca", 3);
+const scaDone = await call(
+  "POST",
+  `/payments/${sca.json.id}/authentication`,
+  { simulated_result: "succeeded" },
+  `smoke_${run}_sca_auth`,
+);
+const scaReplay = await call(
+  "POST",
+  `/payments/${sca.json.id}/authentication`,
+  { simulated_result: "succeeded" },
+  `smoke_${run}_sca_auth`,
+);
+const recovery = await admin("/recover");
+const noAdmin = await fetch(`${base}/api/internal/recover`, { method: "POST" }).then(
+  (r) => r.status,
+);
+
 const tally: Record<string, number> = {};
 for (const r of results) tally[String(r.status)] = (tally[String(r.status)] ?? 0) + 1;
 console.log(
@@ -140,6 +203,26 @@ console.log(
       double_capture: { http: doubleCapture.http, code: doubleCapture.json.error?.code },
       cancel: { http: cancel.http, status: cancel.json.status },
       no_key: { http: unauth },
+      m5_failover: {
+        http: failover.http,
+        status: failover.json.status,
+        attempts: failoverAttempts,
+      },
+      m5_lost_response: {
+        http: lost.http,
+        status: lost.json.status,
+        attempts: lostAttempts,
+        after_status_lookup: lostVerified.json.status,
+      },
+      m5_authentication: {
+        first: sca.json.status,
+        next_action: (sca.json.next_action as { type?: string } | undefined)?.type,
+        resumed: { http: scaDone.http, status: scaDone.json.status },
+        replay: { http: scaReplay.http, replayed: scaReplay.replayed },
+        attempts: await attemptsOf(sca.json.id),
+      },
+      m5_recovery_run: recovery,
+      m5_internal_without_token: { http: noAdmin },
       database: await reconcile(),
     },
     null,
@@ -158,10 +241,12 @@ async function reconcile() {
              count(*) filter (where d.decision_id is not null and a.attempt_id is not null
                               and d.selected_processor = a.processor_id)::int as decision_matches_attempt,
              count(*) filter (where a.status = 'intent_recorded')::int as stuck_intents,
-             count(*) filter (where a.attempt_id is not null and a.estimated_fee_minor is null)::int as attempts_without_fee
+             count(*) filter (where a.attempt_id is not null and a.estimated_fee_minor is null)::int as attempts_without_fee,
+             (select count(*)::int from (select payment_id from payment_attempts
+                where status in ('authorized', 'captured') group by payment_id having count(*) > 1) x) as multi_authorized_payments
       from payments p
       left join payment_attempts a using (payment_id)
-      left join routing_decisions d on d.payment_id = p.payment_id
+      left join routing_decisions d on d.attempt_id = a.attempt_id
       where p.order_id like ${`smoke_${run}_%`}`;
     return r;
   } finally {

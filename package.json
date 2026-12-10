@@ -2,7 +2,7 @@
   "name": "railiq",
   "version": "0.1.0",
   "private": true,
-  "description": "RailIQ — simulation-first multiprocessor payment orchestration research prototype (Rail Analysis Labs, Experiment 001). Non-production.",
+  "description": "RailIQ \u2014 simulation-first multiprocessor payment orchestration research prototype (Rail Analysis Labs, Experiment 001). Non-production.",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -31,7 +31,10 @@
     "bootstrap": "tsx scripts/bootstrap-observations.ts",
     "train": "tsx scripts/train-estimator.ts",
     "qa:estimator": "tsx scripts/estimator-qa.ts",
-    "score": "tsx scripts/score.ts"
+    "score": "tsx scripts/score.ts",
+    "policy": "tsx scripts/policy.ts",
+    "recover": "tsx scripts/recover.ts",
+    "report:duplicates": "tsx scripts/report-duplicates.ts"
   },
   "dependencies": {
     "next": "16.5.1",

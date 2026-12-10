@@ -53,7 +53,13 @@ reconciled later and never overwrite estimates.
 Fixture: $100 → A 2.9%+$0.30 = $3.20; B 2.5%+$0.30 = $2.80; C 2.2%+$0.30 = $2.50. If A later
 reports $3.45: variance $0.25; expected proceeds $96.80, actual $96.55.
 
-## 5. Strategies (M5)
+## 5. Strategies (M5 ✅ — `lib/routing/strategies.ts`, ADR-026)
+
+Implemented: each strategy has one primary objective over eligible candidates, then the
+tie-break chain below; the deciding rule is stored as `tie_break_rule`. Round robin = seeded
+hash of the payment id (propensity 1/k); lowest latency uses `median_latency.v1`
+(region+PSP median → PSP median → 400 ms default; trained by `npm run train`). `npm run score`
+prints the chosen strategy's ranking and every other strategy's choice.
 
 Static primary (± basic eligible failover), round robin, least estimated cost, highest
 predicted approval, lowest predicted latency (demo), **expected contribution** (flagship).
@@ -83,12 +89,21 @@ fee 280, contribution 2638, n=10,000; A 2492, C 2503.
 
 ## 6. Policies (M5/M7)
 
+Implemented in M5 (ADR-027): `routing_policies` (immutable versions, one active, audited
+activation, rollback by copy) managed with `npm run policy -- list|create|activate|rollback`.
+Fields: strategy, margin_bps, allowed_processors, processor_rules (deny issuer countries, deny
+networks, max USD-equivalent amount), retry_budget 0|1. Weighted preferences are not
+implemented (no weighted sums). Preview by simulation and the admin UI arrive in M7–M8.
+
 Draft/active/archived versions; objective, margin, allowed PSPs, country/network/amount rules,
 merchant rules, retry budget. Weighted preferences require normalization and units; zero
 weights validated. Mandatory protections cannot be disabled. Preview by simulation; admin
 activation; audit; rollback = activate a new version copying an old one.
 
 ## 7. Retry policy (M5)
+
+Implemented as a pure table in `lib/payments/retry.ts` (ADR-028), applied after every
+definitive result and after verification turns an unknown into a confirmed failure.
 
 | Normalized reason                                  | Action                                                           |
 | -------------------------------------------------- | ---------------------------------------------------------------- |

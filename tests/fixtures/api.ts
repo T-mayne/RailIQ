@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
-import { createApiHandler } from "../../lib/api/payments-api.ts";
+import {
+  createPaymentService,
+  SimulatedCrash,
+  type FaultPoint,
+  type RecoverySummary,
+} from "../../lib/api/payments-api.ts";
+import { policyIdFor, type PolicyDraft, type RoutingPolicyRow } from "../../lib/policies/policy.ts";
 import { generateTestApiKey } from "../../lib/api/keys.ts";
 import { VirtualClock } from "../../lib/clock.ts";
 import { NOVACOMMERCE_V1, SYNTHETIC_FX_V1 } from "../../lib/config/merchant.ts";
@@ -55,7 +61,8 @@ async function seedPostgres(
   const sql = postgres(url, { max: 1, onnotice: () => {} });
   try {
     await sql`truncate merchants, api_keys, customers, credentials, payments, payment_attempts,
-      payment_events, captures, operations, audit_logs, routing_decisions restart identity cascade`;
+      payment_events, captures, operations, audit_logs, routing_decisions, routing_policies,
+      unresolved_operations, idempotency_guard_events restart identity cascade`;
     for (const m of [NOVA, OTHER]) {
       await sql`insert into merchants (merchant_id, name, margin_bps, config_version)
         values (${m.merchant_id}, ${m.merchant_id}, 3000, 'test')`;
@@ -91,8 +98,50 @@ async function seedPostgres(
   }
 }
 
+/** Default harness policy: the M3/M4 behaviour (static preference, no failover). */
+export const STATIC_NO_FAILOVER: PolicyDraft = {
+  strategy: "static_primary",
+  margin_bps: 3000,
+  allowed_processors: ["psp_a", "psp_b", "psp_c"],
+  processor_rules: [],
+  retry_budget: 0,
+  notes: null,
+};
+
+export function policyRow(
+  scope: Scope,
+  version: number,
+  draft: PolicyDraft,
+  status: RoutingPolicyRow["status"],
+  at = "2026-11-01T00:00:00.000Z",
+): RoutingPolicyRow {
+  return {
+    ...draft,
+    ...scope,
+    policy_id: policyIdFor(scope, version),
+    version,
+    status,
+    based_on: null,
+    created_by: "test",
+    created_at: at,
+    activated_by: status === "draft" ? null : "test",
+    activated_at: status === "draft" ? null : at,
+    archived_at: status === "archived" ? at : null,
+  };
+}
+
+export interface HarnessOptions {
+  credentialCount?: number;
+  model?: EstimatorModel;
+  /** Active policy for NOVA; null = no policy (built-in default applies). */
+  policy?: PolicyDraft | null;
+}
+
 export interface Harness {
   handler: (req: Request) => Promise<Response>;
+  recover: (opts?: { limit?: number }) => Promise<RecoverySummary>;
+  /** Arm a one-shot simulated crash at `point` (optionally only for the n-th occurrence). */
+  crashAt(point: FaultPoint, occurrence?: number): void;
   store: PaymentStore;
   clock: VirtualClock;
   key: string;
@@ -109,9 +158,12 @@ export interface Harness {
 
 export async function makeHarness(
   kind: StoreKind,
-  credentialCount = 300,
-  model: EstimatorModel = emptyModel(0.9),
+  opts: HarnessOptions | number = {},
 ): Promise<Harness> {
+  const o: HarnessOptions = typeof opts === "number" ? { credentialCount: opts } : opts;
+  const credentialCount = o.credentialCount ?? 300;
+  const model = o.model ?? emptyModel(0.9);
+  const policy = o.policy === undefined ? STATIC_NO_FAILOVER : o.policy;
   const pop = smallPopulation();
   const credentials = pop.credentials.slice(0, credentialCount);
   const otherCred = pop.credentials[credentialCount]!;
@@ -153,7 +205,9 @@ export async function makeHarness(
   };
   const queued: string[] = [];
   let counter = 0;
-  const handler = createApiHandler({
+  if (policy) await store.insertPolicy(policyRow(NOVA, 1, policy, "active"));
+  let armed: { point: FaultPoint; remaining: number } | null = null;
+  const service = createPaymentService({
     store,
     processors,
     registry: CAPABILITY_REGISTRY_V1,
@@ -167,10 +221,22 @@ export async function makeHarness(
       prefix === "pay" && queued.length
         ? queued.shift()!
         : `${prefix}_t${(++counter).toString(36)}${randomUUID().slice(0, 8)}`,
+    customerAuthentication: (p, id, succeed) => processors[p].completeAuthentication(id, succeed),
+    faults: (point) => {
+      if (armed && armed.point === point && --armed.remaining === 0) {
+        armed = null;
+        throw new SimulatedCrash(point);
+      }
+    },
   });
+  const handler = service.handle;
 
   return {
     handler,
+    recover: service.recover,
+    crashAt: (point, occurrence = 1) => {
+      armed = { point, remaining: occurrence };
+    },
     store,
     clock,
     key: nova.key,
@@ -246,4 +312,30 @@ declare global {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     json(): Promise<any>;
   }
+}
+
+/** Credential eligible on ALL `providers` (in this order first), for failover tests. */
+export function credentialWithRoutes(
+  h: Harness,
+  providers: ProviderId[],
+  currency = "USD",
+  amount_minor = 10_000,
+) {
+  return h.credentials.find((c) => {
+    if (c.status !== "active") return false;
+    const r = evaluateEligibility(
+      {
+        merchant_id: NOVA.merchant_id,
+        amount_minor,
+        currency: currency as CurrencyCode,
+        channel: "ecommerce",
+        capture_method: "manual",
+        credential: toCredentialRow(c),
+        allowed: [...NOVACOMMERCE_V1.processor_preference],
+      },
+      { registry: CAPABILITY_REGISTRY_V1, fx: SYNTHETIC_FX_V1 },
+    );
+    const ids = r.eligible.map((e) => e.processor_id);
+    return providers.every((p, i) => ids[i] === p);
+  });
 }

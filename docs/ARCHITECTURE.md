@@ -115,7 +115,12 @@ contradictory transitions are rejected. M1 implements the attempt-level subset
 2. **Adapter** — stable provider operation key per logical operation and account; retries reuse
    it. A Stripe key does not stop an Adyen charge: cross-provider coordination is RailIQ's job.
    (M1 ✅ in simulator; RailIQ store rejects duplicate operation keys)
-3. **Database/state** — unique scoped constraints, compare-and-set transitions, leases. (M3/M5)
+3. **Database/state** — unique scoped constraints, compare-and-set transitions, operation
+   leases with exclusive takeover after expiry (M3/M5 ✅). `recover()` finishes crashed
+   operations from durable state (resending only with the same provider operation key) and
+   works the `unresolved_operations` queue with bounded backoff; exhausted items wait for
+   manual review (ADR-029). In local simulation, recovery runs inside the server process
+   because the simulated providers live there (`POST /api/internal/recover`).
 
 Persist intent in a short transaction → release → call provider → persist result + event
 atomically. No DB transaction is held open during network I/O. No exactly-once promise across

@@ -278,3 +278,79 @@ estimate immutable. When every processor is excluded because the credential expi
 `failure_reason` is `credential_expired`. Without a trained model file the server uses the
 merchant's no-history probability (0.90), visible as `merchant_fallback` in evidence.
 Migration 2 adds NOT NULL columns without backfill: run `npm run db:reset` then `db:seed`.
+
+## ADR-026 M5 routing strategies, tie-break chain and latency estimate (2026-12-09, accepted)
+
+**Decision.** Seven strategies (static_primary, static_failover, round_robin, least_cost,
+highest_approval, lowest_latency, expected_contribution) rank only the candidates that passed
+mandatory eligibility. Each has one primary objective; ties fall through a fixed chain —
+expected contribution → probability → fee → merchant preference → provider id — and the rule
+that decided is stored (`tie:*`, `primary_objective`, `single_candidate`, ...). No weighted
+sums. Round robin is a stateless seeded hash of the payment id (`rngFor("round_robin.v1",
+payment_id)`) over the preference-ordered eligible set, propensity 1/k; static strategies have
+propensity 1. Latency uses `median_latency.v1`: the median of bootstrap observations per
+region+PSP (min n 30), falling back to the PSP median and then a documented 400 ms default; the
+fallback level is recorded as evidence. **Consequences.** Decisions are reproducible from the
+stored evidence. Round robin does not balance exactly (hash, not counter), which avoids shared
+state; balance is checked statistically in tests.
+
+## ADR-027 Routing policies: immutable versions, pinning, rollback by copy (2026-12-09, accepted)
+
+**Decision.** `routing_policies` rows are immutable once written (trigger); status moves only
+draft → active → archived; at most one active per merchant+environment (partial unique index);
+rows are never deleted. Activation is one transaction that archives the previous version and
+writes `audit_logs`. Rollback creates a NEW version copied from an old one (`based_on`), so
+history is never rewritten. A payment stores `policy_version` resolved at request start;
+retries, verification and recovery use that pinned version even if a newer one is activated.
+Validation is strict (unknown fields rejected — mandatory eligibility rules cannot be switched
+off), PSPs must exist, `retry_budget` ∈ {0,1}; static_primary requires 0 and static_failover
+requires 1 so the benchmark arms mean what they say. Policies can only narrow the eligible set
+(country, network, USD-equivalent amount). With no active policy the built-in default applies
+(`builtin_default`: expected_contribution, retry 1). Management is a CLI in M5 (`npm run
+policy`); the admin UI is M7.
+
+## ADR-028 Retry and unknown-outcome rules (2026-12-09, accepted)
+
+**Decision.** At most one extra attempt (DB constraint `attempt_index ≤ 2`), only after a
+CONFIRMED failure whose normalized reason maps to `retry_alternative`
+(processor_unavailable, confirmed_technical_failure, route_not_supported — the last also raises
+an alert because eligibility should have prevented it), to a processor not yet tried, with
+budget left. Issuer declines are never retried in V1. An unknown outcome is verified on the
+original provider; it is never failed over (a `failover_blocked_unknown` guard event records
+each time the policy would otherwise have allowed one). If verification later confirms a
+technical failure, the retry may then happen; if it stays unknown, the payment stays `unknown`
+and an unresolved item is queued. The retry decision's contribution treats the first attempt's
+fee as sunk. **Authentication.** `POST /payments/{id}/authentication` resumes the SAME attempt
+on the SAME provider with a new provider operation key `<attempt key>:resume`; there is no
+failover after authentication (including `authentication_failed`). The customer's outcome is
+simulation-only (`simulated_result`), wired in the composition root, never in `lib/`.
+
+## ADR-029 Operation leases, crash recovery and the unresolved queue (2026-12-09, accepted)
+
+**Decision.** Every mutating operation is claimed with `lease_owner`/`lease_expires_at`
+(default 30 s) and the lease is renewed before each provider call; a worker that lost its lease
+stops. `recover()` takes over expired leases (exclusive compare-and-set) and finishes each
+operation from durable state: no payment → release the key; `routing` with no attempt → route
+now; an attempt already recorded → resend with the SAME provider operation key (the provider's
+idempotency returns the original result or executes once); final state → only complete the
+operation with the reconstructed response. Capture/cancel crashes are never re-decided: their
+pending state is queued for verification. Unresolved items are re-checked with exponential
+backoff (30 s doubling, 15 min cap) up to 6 checks, then marked `exhausted` for manual review —
+never guessed as failed. Test-only fault hooks (`after_intent`, `after_send`, `after_persist`)
+throw `SimulatedCrash`. **Where recovery runs.** The simulated providers keep state inside the
+server process, so recovery runs there: `npm run recover` calls the simulation-only
+`POST /api/internal/recover`, authenticated by `RAILIQ_ADMIN_TOKEN` (generated into `.env.local`
+by `db:seed`; internal routes return 404 without it). Scheduling is M6. **Limitation.** A
+capture that crashed before reaching the provider ends as `exhausted` (status still
+`authorized` at the provider) rather than being re-sent.
+
+## ADR-030 Duplicate accounting and simulated fault control (2026-12-09, accepted)
+
+**Decision.** Append-only `idempotency_guard_events` record each prevented duplicate
+(idempotent replay, in-progress, conflict, duplicate order), each refused unsafe failover and
+each stale transition. `npm run report:duplicates` reports attempted, prevented and actual
+duplicates separately; "actual" is computed from attempts and payments (payments with >1
+authorized attempt, orders with >1 payment) and must be 0. For the live smoke test, the server
+exposes `POST /api/internal/simulation/faults` (admin token) that arms a one-shot injection on
+the next authorization — technical failure, outage, lost response, lost request,
+authentication required. RailIQ only ever sees the provider's responses.

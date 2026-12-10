@@ -113,6 +113,24 @@ bounds, and captured amount only in captured/refund states.
   expected contribution, exclusions with reason codes, all versions, tie-break rule, selection
   propensity; append-only; CHECK selected processor ⇔ attempt present.
 
+**Implemented in M5** (`supabase/migrations/20261209000003_policies_recovery.sql`):
+
+- `routing_policies`: policy_id `pol_<merchant>_<env>_v<n>`, version, status
+  (draft/active/archived), strategy, margin_bps, allowed_processors, processor_rules jsonb,
+  retry_budget 0|1, notes, based_on, created/activated/archived by/at. Content immutable,
+  lifecycle forward-only, never deleted (trigger); partial unique index = one active per
+  merchant+environment. Activation writes `audit_logs`.
+- `payment_attempts`: `attempt_context` (first_attempt | retry), `authentication_id`; CHECK
+  `attempt_index ≤ 2` (one V1 retry).
+- `routing_decisions`: `attempt_context`, `retry` jsonb (failed attempt, processor, reason, why).
+- `payment_events.source` adds `recovery`; `operations` adds `lease_owner`, `lease_expires_at`
+  and operation type `payment.authenticate`.
+- `unresolved_operations`: payment, kind (verify_authorization | verify_capture | verify_cancel),
+  status (open | resolved | exhausted), checks ≤ max_checks, next_check_at, resolution; one open
+  item per payment+kind.
+- `idempotency_guard_events` (append-only): idempotent_replay, idempotency_in_progress,
+  idempotency_conflict, duplicate_order, failover_blocked_unknown, stale_transition_rejected.
+
 All new tables have RLS enabled with no public policies. The rest of the table below is the plan
 for later milestones.
 

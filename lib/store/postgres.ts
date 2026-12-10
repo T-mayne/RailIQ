@@ -1,6 +1,10 @@
 import postgres from "postgres";
+import type { RoutingPolicyRow } from "../policies/policy.ts";
 import {
   DuplicateOrderError,
+  type GuardEventKind,
+  type GuardEventRow,
+  type UnresolvedRow,
   type ApiKeyRow,
   type AttemptPatch,
   type AttemptRow,
@@ -68,6 +72,8 @@ function toAttempt(r: Row): AttemptRow {
     fee_breakdown: r.fee_breakdown,
     pricing_version: r.pricing_version as string,
     actual_fee_minor: r.actual_fee_minor == null ? null : num(r.actual_fee_minor),
+    attempt_context: r.attempt_context as AttemptRow["attempt_context"],
+    authentication_id: (r.authentication_id as string | null) ?? null,
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
   };
@@ -89,6 +95,8 @@ function toDecision(r: Row): RoutingDecisionRow {
     selection_propensity: Number(r.selection_propensity),
     candidates: r.candidates,
     excluded: r.excluded,
+    attempt_context: r.attempt_context as RoutingDecisionRow["attempt_context"],
+    retry: r.retry ?? null,
     created_at: iso(r.created_at),
   };
 }
@@ -105,6 +113,8 @@ function toOperation(r: Row): OperationRow {
     payment_id: (r.payment_id as string | null) ?? null,
     response_status: r.response_status == null ? null : num(r.response_status),
     response_body: r.response_body ?? null,
+    lease_owner: (r.lease_owner as string | null) ?? null,
+    lease_expires_at: isoOrNull(r.lease_expires_at),
     created_at: iso(r.created_at),
     completed_at: isoOrNull(r.completed_at),
   };
@@ -120,6 +130,46 @@ function toCapture(r: Row): CaptureRow {
     currency: r.currency as CaptureRow["currency"],
     status: r.status as CaptureRow["status"],
     raw_code: (r.raw_code as string | null) ?? null,
+    created_at: iso(r.created_at),
+    updated_at: iso(r.updated_at),
+  };
+}
+
+function toPolicy(r: Row): RoutingPolicyRow {
+  return {
+    policy_id: r.policy_id as string,
+    merchant_id: r.merchant_id as string,
+    environment: r.environment as RoutingPolicyRow["environment"],
+    version: num(r.version),
+    status: r.status as RoutingPolicyRow["status"],
+    strategy: r.strategy as RoutingPolicyRow["strategy"],
+    margin_bps: num(r.margin_bps),
+    allowed_processors: r.allowed_processors as RoutingPolicyRow["allowed_processors"],
+    processor_rules: r.processor_rules as RoutingPolicyRow["processor_rules"],
+    retry_budget: num(r.retry_budget) as 0 | 1,
+    notes: (r.notes as string | null) ?? null,
+    based_on: (r.based_on as string | null) ?? null,
+    created_by: r.created_by as string,
+    created_at: iso(r.created_at),
+    activated_by: (r.activated_by as string | null) ?? null,
+    activated_at: isoOrNull(r.activated_at),
+    archived_at: isoOrNull(r.archived_at),
+  };
+}
+
+function toUnresolved(r: Row): UnresolvedRow {
+  return {
+    item_id: r.item_id as string,
+    merchant_id: r.merchant_id as string,
+    environment: r.environment as UnresolvedRow["environment"],
+    payment_id: r.payment_id as string,
+    kind: r.kind as UnresolvedRow["kind"],
+    reason: r.reason as string,
+    status: r.status as UnresolvedRow["status"],
+    checks: num(r.checks),
+    max_checks: num(r.max_checks),
+    next_check_at: iso(r.next_check_at),
+    resolution: (r.resolution as string | null) ?? null,
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
   };
@@ -168,9 +218,10 @@ export class PostgresPaymentStore implements PaymentStore {
   async claimOperation(op: OperationRow): Promise<ClaimResult> {
     const inserted = await this.sql`
       insert into operations (operation_id, merchant_id, environment, operation_type,
-        idempotency_key, request_hash, status, created_at)
+        idempotency_key, request_hash, status, lease_owner, lease_expires_at, created_at)
       values (${op.operation_id}, ${op.merchant_id}, ${op.environment}, ${op.operation_type},
-        ${op.idempotency_key}, ${op.request_hash}, 'in_progress', ${op.created_at})
+        ${op.idempotency_key}, ${op.request_hash}, 'in_progress', ${op.lease_owner},
+        ${op.lease_expires_at}, ${op.created_at})
       on conflict (merchant_id, environment, operation_type, idempotency_key) do nothing
       returning operation_id`;
     if (inserted.length === 1) return { claimed: true };
@@ -195,7 +246,11 @@ export class PostgresPaymentStore implements PaymentStore {
     if (rows.length !== 1) throw new Error(`Operation ${operationId} not in progress`);
   }
 
-  async insertPayment(row: PaymentRow, event: PaymentEventRow): Promise<void> {
+  async insertPayment(
+    row: PaymentRow,
+    event: PaymentEventRow,
+    operationId?: string,
+  ): Promise<void> {
     try {
       await this.sql.begin(async (tx) => {
         await tx`
@@ -207,6 +262,10 @@ export class PostgresPaymentStore implements PaymentStore {
             ${row.status}, ${row.processor_id}, ${row.active_attempt_id}, ${row.failure_reason},
             ${row.amount_captured_minor}, ${row.policy_version}, ${row.created_at}, ${row.updated_at})`;
         await this.insertEvent(tx, event);
+        if (operationId) {
+          await tx`update operations set payment_id = ${row.payment_id}
+            where operation_id = ${operationId} and status = 'in_progress'`;
+        }
       });
     } catch (e) {
       if (isUniqueViolation(e, "payments_merchant_id_environment_order_id_key")) {
@@ -284,24 +343,26 @@ export class PostgresPaymentStore implements PaymentStore {
       insert into payment_attempts (attempt_id, payment_id, attempt_index, processor_id,
         provider_operation_key, provider_reference, status, raw_code, normalized_reason,
         failure_class, latency_ms, account_id, estimated_fee_minor, fee_currency, fee_breakdown,
-        pricing_version, actual_fee_minor, created_at, updated_at)
+        pricing_version, actual_fee_minor, attempt_context, authentication_id, created_at, updated_at)
       values (${row.attempt_id}, ${row.payment_id}, ${row.attempt_index}, ${row.processor_id},
         ${row.provider_operation_key}, ${row.provider_reference}, ${row.status}, ${row.raw_code},
         ${row.normalized_reason}, ${row.failure_class}, ${row.latency_ms}, ${row.account_id},
         ${row.estimated_fee_minor}, ${row.fee_currency}, ${this.sql.json(row.fee_breakdown as postgres.JSONValue)},
-        ${row.pricing_version}, ${row.actual_fee_minor}, ${row.created_at}, ${row.updated_at})`;
+        ${row.pricing_version}, ${row.actual_fee_minor}, ${row.attempt_context},
+        ${row.authentication_id}, ${row.created_at}, ${row.updated_at})`;
   }
 
   async insertRoutingDecision(row: RoutingDecisionRow): Promise<void> {
     await this.sql`
       insert into routing_decisions (decision_id, payment_id, attempt_id, strategy, policy_version,
         registry_version, pricing_book, model_version, fx_snapshot_id, selected_processor,
-        tie_break_rule, selection_propensity, candidates, excluded, created_at)
+        tie_break_rule, selection_propensity, candidates, excluded, attempt_context, retry, created_at)
       values (${row.decision_id}, ${row.payment_id}, ${row.attempt_id}, ${row.strategy},
         ${row.policy_version}, ${row.registry_version}, ${row.pricing_book}, ${row.model_version},
         ${row.fx_snapshot_id}, ${row.selected_processor}, ${row.tie_break_rule},
         ${row.selection_propensity}, ${this.sql.json(row.candidates as postgres.JSONValue)},
-        ${this.sql.json(row.excluded as postgres.JSONValue)}, ${row.created_at})`;
+        ${this.sql.json(row.excluded as postgres.JSONValue)}, ${row.attempt_context},
+        ${row.retry === null ? null : this.sql.json(row.retry as postgres.JSONValue)}, ${row.created_at})`;
   }
 
   async listRoutingDecisions(scope: Scope, paymentId: string): Promise<RoutingDecisionRow[]> {
@@ -330,6 +391,177 @@ export class PostgresPaymentStore implements PaymentStore {
         and p.merchant_id = ${scope.merchant_id} and p.environment = ${scope.environment}
       order by a.attempt_index`;
     return rows.map(toAttempt);
+  }
+
+  async renewLease(operationId: string, owner: string, until: string): Promise<boolean> {
+    const r = await this.sql`update operations set lease_expires_at = ${until}
+      where operation_id = ${operationId} and status = 'in_progress' and lease_owner = ${owner}
+      returning operation_id`;
+    return r.length === 1;
+  }
+
+  async listExpiredOperations(now: string, limit: number): Promise<OperationRow[]> {
+    const rows = await this.sql`select * from operations
+      where status = 'in_progress' and lease_expires_at < ${now}
+      order by created_at limit ${limit}`;
+    return rows.map(toOperation);
+  }
+
+  async takeOverLease(
+    operationId: string,
+    owner: string,
+    now: string,
+    until: string,
+  ): Promise<boolean> {
+    const r = await this
+      .sql`update operations set lease_owner = ${owner}, lease_expires_at = ${until}
+      where operation_id = ${operationId} and status = 'in_progress' and lease_expires_at < ${now}
+      returning operation_id`;
+    return r.length === 1;
+  }
+
+  async releaseOperation(operationId: string): Promise<void> {
+    await this.sql`delete from operations
+      where operation_id = ${operationId} and status = 'in_progress' and payment_id is null`;
+  }
+
+  async insertPolicy(row: RoutingPolicyRow): Promise<void> {
+    await this
+      .sql`insert into routing_policies (policy_id, merchant_id, environment, version, status,
+        strategy, margin_bps, allowed_processors, processor_rules, retry_budget, notes, based_on,
+        created_by, created_at, activated_by, activated_at, archived_at)
+      values (${row.policy_id}, ${row.merchant_id}, ${row.environment}, ${row.version}, ${row.status},
+        ${row.strategy}, ${row.margin_bps}, ${row.allowed_processors},
+        ${this.sql.json(row.processor_rules as unknown as postgres.JSONValue)}, ${row.retry_budget},
+        ${row.notes}, ${row.based_on}, ${row.created_by}, ${row.created_at}, ${row.activated_by},
+        ${row.activated_at}, ${row.archived_at})`;
+  }
+
+  async getPolicy(scope: Scope, policyId: string): Promise<RoutingPolicyRow | null> {
+    const [r] = await this.sql`select * from routing_policies where policy_id = ${policyId}
+      and merchant_id = ${scope.merchant_id} and environment = ${scope.environment}`;
+    return r ? toPolicy(r) : null;
+  }
+
+  async getActivePolicy(scope: Scope): Promise<RoutingPolicyRow | null> {
+    const [r] = await this.sql`select * from routing_policies where status = 'active'
+      and merchant_id = ${scope.merchant_id} and environment = ${scope.environment}`;
+    return r ? toPolicy(r) : null;
+  }
+
+  async listPolicies(scope: Scope): Promise<RoutingPolicyRow[]> {
+    const rows = await this.sql`select * from routing_policies
+      where merchant_id = ${scope.merchant_id} and environment = ${scope.environment} order by version`;
+    return rows.map(toPolicy);
+  }
+
+  async activatePolicy(
+    scope: Scope,
+    policyId: string,
+    actor: string,
+    at: string,
+  ): Promise<{ archived: string | null }> {
+    return this.sql.begin(async (tx) => {
+      const [target] = await tx`select * from routing_policies where policy_id = ${policyId}
+        and merchant_id = ${scope.merchant_id} and environment = ${scope.environment} for update`;
+      if (!target) throw new Error(`Unknown policy ${policyId}`);
+      if (target.status !== "draft")
+        throw new Error(`Only a draft can be activated (${policyId} is ${String(target.status)})`);
+      const archived = await tx`update routing_policies set status = 'archived', archived_at = ${at}
+        where merchant_id = ${scope.merchant_id} and environment = ${scope.environment}
+          and status = 'active' returning policy_id`;
+      await tx`update routing_policies set status = 'active', activated_by = ${actor}, activated_at = ${at}
+        where policy_id = ${policyId}`;
+      const previous = (archived[0]?.policy_id as string | undefined) ?? null;
+      await tx`insert into audit_logs (actor, action, entity, previous, new, at)
+        values (${actor}, 'routing_policy.activate', ${policyId},
+          ${tx.json({ active: previous })}, ${tx.json({ active: policyId })}, ${at})`;
+      return { archived: previous };
+    });
+  }
+
+  async enqueueUnresolved(row: UnresolvedRow): Promise<void> {
+    await this
+      .sql`insert into unresolved_operations (item_id, merchant_id, environment, payment_id, kind,
+        reason, status, checks, max_checks, next_check_at, resolution, created_at, updated_at)
+      values (${row.item_id}, ${row.merchant_id}, ${row.environment}, ${row.payment_id}, ${row.kind},
+        ${row.reason}, ${row.status}, ${row.checks}, ${row.max_checks}, ${row.next_check_at},
+        ${row.resolution}, ${row.created_at}, ${row.updated_at})
+      on conflict (payment_id, kind) where status = 'open' do nothing`;
+  }
+
+  async listDueUnresolved(now: string, limit: number): Promise<UnresolvedRow[]> {
+    const rows = await this.sql`select * from unresolved_operations
+      where status = 'open' and next_check_at <= ${now} order by next_check_at limit ${limit}`;
+    return rows.map(toUnresolved);
+  }
+
+  async updateUnresolved(
+    itemId: string,
+    patch: Partial<Pick<UnresolvedRow, "status" | "checks" | "next_check_at" | "resolution">>,
+    at: string,
+  ): Promise<void> {
+    const keys = Object.keys(patch) as (keyof typeof patch)[];
+    const values: Record<string, unknown> = { ...patch, updated_at: at };
+    await this.sql`update unresolved_operations
+      set ${this.sql(values as Record<string, postgres.ParameterOrJSON<never>>, [...keys, "updated_at"])}
+      where item_id = ${itemId}`;
+  }
+
+  async resolveUnresolvedFor(
+    scope: Scope,
+    paymentId: string,
+    resolution: string,
+    at: string,
+  ): Promise<void> {
+    await this
+      .sql`update unresolved_operations set status = 'resolved', resolution = ${resolution}, updated_at = ${at}
+      where payment_id = ${paymentId} and status = 'open'
+        and merchant_id = ${scope.merchant_id} and environment = ${scope.environment}`;
+  }
+
+  async listUnresolved(scope: Scope): Promise<UnresolvedRow[]> {
+    const rows = await this.sql`select * from unresolved_operations
+      where merchant_id = ${scope.merchant_id} and environment = ${scope.environment} order by created_at`;
+    return rows.map(toUnresolved);
+  }
+
+  async recordGuardEvent(row: GuardEventRow): Promise<void> {
+    await this.sql`insert into idempotency_guard_events (event_id, merchant_id, environment, kind,
+        payment_id, operation_type, detail, occurred_at)
+      values (${row.event_id}, ${row.merchant_id}, ${row.environment}, ${row.kind}, ${row.payment_id},
+        ${row.operation_type}, ${this.sql.json(row.detail as postgres.JSONValue)}, ${row.occurred_at})`;
+  }
+
+  async countGuardEvents(scope: Scope): Promise<Record<GuardEventKind, number>> {
+    const out: Record<GuardEventKind, number> = {
+      idempotent_replay: 0,
+      idempotency_in_progress: 0,
+      idempotency_conflict: 0,
+      duplicate_order: 0,
+      failover_blocked_unknown: 0,
+      stale_transition_rejected: 0,
+    };
+    const rows = await this.sql`select kind, count(*)::int as n from idempotency_guard_events
+      where merchant_id = ${scope.merchant_id} and environment = ${scope.environment} group by kind`;
+    for (const r of rows) out[r.kind as GuardEventKind] = r.n as number;
+    return out;
+  }
+
+  async countActualDuplicates(
+    scope: Scope,
+  ): Promise<{ payments_multi_authorized: number; orders_multi_payment: number }> {
+    const [r] = await this.sql`select
+      (select count(*)::int from (select a.payment_id from payment_attempts a join payments p using (payment_id)
+         where a.status = 'authorized' and p.merchant_id = ${scope.merchant_id} and p.environment = ${scope.environment}
+         group by a.payment_id having count(*) > 1) x) as payments_multi_authorized,
+      (select count(*)::int from (select order_id from payments
+         where merchant_id = ${scope.merchant_id} and environment = ${scope.environment}
+         group by order_id having count(*) > 1) y) as orders_multi_payment`;
+    return {
+      payments_multi_authorized: r!.payments_multi_authorized as number,
+      orders_multi_payment: r!.orders_multi_payment as number,
+    };
   }
 
   async insertCapture(row: CaptureRow): Promise<void> {

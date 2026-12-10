@@ -6,7 +6,8 @@ import { CAPABILITY_REGISTRY_V1 } from "../../lib/eligibility/registry.ts";
 import { emptyModel } from "../../lib/estimation/hierarchical.ts";
 import type { CurrencyCode } from "../../lib/money/currency.ts";
 import { PRICING_BOOK_V1 } from "../../lib/pricing/agreements.ts";
-import { evaluateRoutes, selectStaticPreference } from "../../lib/routing/candidates.ts";
+import { evaluateRoutes } from "../../lib/routing/candidates.ts";
+import { selectRoute } from "../../lib/routing/strategies.ts";
 import type { CredentialRow } from "../../lib/store/types.ts";
 
 describe("test API keys", () => {
@@ -102,7 +103,12 @@ describe("routing evaluation + static selection (M4)", () => {
       registry: "novacommerce.capabilities.v1",
       pricing_book: "novacommerce.pricing.v1",
     });
-    expect(selectStaticPreference(e, ["psp_a", "psp_b", "psp_c"])).toMatchObject({
+    expect(
+      selectRoute(e, "static_primary", {
+        preference: ["psp_a", "psp_b", "psp_c"],
+        payment_id: "pay_x",
+      }),
+    ).toMatchObject({
       selected: { processor_id: "psp_a" },
       tie_break_rule: "merchant_preference_order",
       selection_propensity: 1,
@@ -118,7 +124,9 @@ describe("routing evaluation + static selection (M4)", () => {
     ]);
     const expired = evalFor({ ...base, status: "expired" }, "USD");
     expect(expired.candidates).toEqual([]);
-    expect(selectStaticPreference(expired, ["psp_a"])).toMatchObject({
+    expect(
+      selectRoute(expired, "expected_contribution", { preference: ["psp_a"], payment_id: "pay_x" }),
+    ).toMatchObject({
       selected: null,
       selection_propensity: 0,
     });

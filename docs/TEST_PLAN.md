@@ -53,6 +53,18 @@ Run: `npm test` (or `npm run verify` for the full gate). Results for M1 are in
 
 Evaluator-only (not a test): `npm run qa:estimator` → `docs/reports/ESTIMATOR_QA_M4.md`.
 
+### Added in M5
+
+| Suite                 | File                                        | What it proves                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Strategies + latency  | `tests/unit/strategies.test.ts`             | Spec fixture per strategy (contribution→B, cost→C, approval→B, latency→C, static→A); each tie level and recorded rule; order independence; round-robin uniformity, reproducibility, propensity 1/k; single/no candidate; latency fallback levels and no look-ahead                                                                                                                                                                         |
+| Policy + retry        | `tests/unit/policy-retry.test.ts`           | Validation (unknown fields, unknown/duplicate PSPs, budget > 1, static arm budgets, empty/foreign rules); restrictions by country/network/amount; full retry table for every normalized reason; budget, unknown, intent_recorded, rejected_not_executed                                                                                                                                                                                    |
+| Resilience (both DBs) | `tests/integration/resilience.test.ts`      | A tech-fail → B approve = 1 payment, 2 attempts, 1 authorization; no retry on issuer decline or budget 0; lost response never calls B, verifies to authorized; never-resolving unknown → 5 reschedules then exhausted; authentication success/failure/replay/wrong state; crash at each of 3 points → recovery exactly once + replay; orphan key release; exclusive lease takeover; concurrent duplicates and guard counts; policy pinning |
+| Schema (M5)           | `tests/integration/postgres-schema.test.ts` | ≤ 2 attempts; policy immutability, lifecycle, no delete, one active, budget and PSP checks; guard events append-only; one open unresolved item; checks ≤ max                                                                                                                                                                                                                                                                               |
+
+Live (not a test suite): `npm run smoke` now forces a failover, a lost response and an
+authentication resume through the simulation-only fault endpoint; `npm run report:duplicates`.
+
 ## 2. Planned unit tests (by milestone)
 
 Pricing and surcharges, eligibility and incompatible credentials (M4); sparse estimates and

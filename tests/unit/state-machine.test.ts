@@ -12,6 +12,8 @@ import {
 /** The complete allowed set, written out independently of the implementation. */
 const ALLOWED: Array<[PaymentStatus, string, PaymentStatus]> = [
   ["routing", "route_selected", "authorizing"],
+  ["authorizing", "retry_route_selected", "authorizing"],
+  ["unknown", "retry_route_selected", "authorizing"],
   ["routing", "no_eligible_route", "failed"],
   ["authorizing", "auth_authorized", "authorized"],
   ["unknown", "auth_authorized", "authorized"],

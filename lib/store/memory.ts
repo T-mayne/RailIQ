@@ -1,5 +1,9 @@
+import type { RoutingPolicyRow } from "../policies/policy.ts";
 import {
   DuplicateOrderError,
+  type GuardEventKind,
+  type GuardEventRow,
+  type UnresolvedRow,
   type ApiKeyRow,
   type AttemptPatch,
   type AttemptRow,
@@ -35,6 +39,23 @@ export class MemoryPaymentStore implements PaymentStore {
   private readonly attemptKeys = new Set<string>();
   private readonly captures = new Map<string, CaptureRow>();
   private readonly decisions: RoutingDecisionRow[] = [];
+  private readonly policies = new Map<string, RoutingPolicyRow>();
+  private readonly unresolved = new Map<string, UnresolvedRow>();
+  private readonly guardEvents: GuardEventRow[] = [];
+  /** Audit trail (policy activations). */
+  readonly audit: Array<{
+    actor: string;
+    action: string;
+    entity: string;
+    previous: unknown;
+    new: unknown;
+    at: string;
+  }> = [];
+
+  private opById(id: string): OperationRow | undefined {
+    for (const op of this.operations.values()) if (op.operation_id === id) return op;
+    return undefined;
+  }
 
   // ---- seeding helpers (tests/demo) ----
   addApiKey(hash: string, row: ApiKeyRow): void {
@@ -84,13 +105,201 @@ export class MemoryPaymentStore implements PaymentStore {
     throw new Error(`Unknown operation ${operationId}`);
   }
 
-  async insertPayment(row: PaymentRow, event: PaymentEventRow): Promise<void> {
+  async insertPayment(
+    row: PaymentRow,
+    event: PaymentEventRow,
+    operationId?: string,
+  ): Promise<void> {
     const orderKey = `${row.merchant_id}:${row.environment}:${row.order_id}`;
     if (this.orders.has(orderKey)) throw new DuplicateOrderError(row.order_id);
     if (this.payments.has(row.payment_id)) throw new Error(`Duplicate payment ${row.payment_id}`);
     this.orders.add(orderKey);
     this.payments.set(row.payment_id, clone(row));
     this.events.push(clone(event));
+    if (operationId) {
+      const op = this.opById(operationId);
+      if (op) op.payment_id = row.payment_id;
+    }
+  }
+
+  async renewLease(operationId: string, owner: string, until: string): Promise<boolean> {
+    const op = this.opById(operationId);
+    if (!op || op.status !== "in_progress" || op.lease_owner !== owner) return false;
+    op.lease_expires_at = until;
+    return true;
+  }
+
+  async listExpiredOperations(now: string, limit: number): Promise<OperationRow[]> {
+    return [...this.operations.values()]
+      .filter(
+        (o) =>
+          o.status === "in_progress" && o.lease_expires_at !== null && o.lease_expires_at < now,
+      )
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .slice(0, limit)
+      .map(clone);
+  }
+
+  async takeOverLease(
+    operationId: string,
+    owner: string,
+    now: string,
+    until: string,
+  ): Promise<boolean> {
+    const op = this.opById(operationId);
+    if (
+      !op ||
+      op.status !== "in_progress" ||
+      op.lease_expires_at === null ||
+      op.lease_expires_at >= now
+    )
+      return false;
+    op.lease_owner = owner;
+    op.lease_expires_at = until;
+    return true;
+  }
+
+  async releaseOperation(operationId: string): Promise<void> {
+    for (const [k, op] of this.operations) {
+      if (
+        op.operation_id === operationId &&
+        op.status === "in_progress" &&
+        op.payment_id === null
+      ) {
+        this.operations.delete(k);
+      }
+    }
+  }
+
+  async insertPolicy(row: RoutingPolicyRow): Promise<void> {
+    if (this.policies.has(row.policy_id)) throw new Error(`Duplicate policy ${row.policy_id}`);
+    if ([...this.policies.values()].some((p) => inScope(p, row) && p.version === row.version)) {
+      throw new Error(`Duplicate policy version ${row.version}`);
+    }
+    if (row.status === "active" && (await this.getActivePolicy(row)))
+      throw new Error("Another policy is already active");
+    this.policies.set(row.policy_id, clone(row));
+  }
+
+  async getPolicy(scope: Scope, policyId: string): Promise<RoutingPolicyRow | null> {
+    const p = this.policies.get(policyId);
+    return p && inScope(p, scope) ? clone(p) : null;
+  }
+
+  async getActivePolicy(scope: Scope): Promise<RoutingPolicyRow | null> {
+    const p = [...this.policies.values()].find((x) => inScope(x, scope) && x.status === "active");
+    return p ? clone(p) : null;
+  }
+
+  async listPolicies(scope: Scope): Promise<RoutingPolicyRow[]> {
+    return [...this.policies.values()]
+      .filter((p) => inScope(p, scope))
+      .sort((a, b) => a.version - b.version)
+      .map(clone);
+  }
+
+  async activatePolicy(
+    scope: Scope,
+    policyId: string,
+    actor: string,
+    at: string,
+  ): Promise<{ archived: string | null }> {
+    const target = this.policies.get(policyId);
+    if (!target || !inScope(target, scope)) throw new Error(`Unknown policy ${policyId}`);
+    if (target.status !== "draft")
+      throw new Error(`Only a draft can be activated (${policyId} is ${target.status})`);
+    const current = [...this.policies.values()].find(
+      (x) => inScope(x, scope) && x.status === "active",
+    );
+    if (current) Object.assign(current, { status: "archived", archived_at: at });
+    Object.assign(target, { status: "active", activated_by: actor, activated_at: at });
+    this.audit.push({
+      actor,
+      action: "routing_policy.activate",
+      entity: policyId,
+      previous: current?.policy_id ?? null,
+      new: policyId,
+      at,
+    });
+    return { archived: current?.policy_id ?? null };
+  }
+
+  async enqueueUnresolved(row: UnresolvedRow): Promise<void> {
+    const open = [...this.unresolved.values()].find(
+      (u) => u.payment_id === row.payment_id && u.kind === row.kind && u.status === "open",
+    );
+    if (open) return;
+    this.unresolved.set(row.item_id, clone(row));
+  }
+
+  async listDueUnresolved(now: string, limit: number): Promise<UnresolvedRow[]> {
+    return [...this.unresolved.values()]
+      .filter((u) => u.status === "open" && u.next_check_at <= now)
+      .sort((a, b) => a.next_check_at.localeCompare(b.next_check_at))
+      .slice(0, limit)
+      .map(clone);
+  }
+
+  async updateUnresolved(
+    itemId: string,
+    patch: Partial<Pick<UnresolvedRow, "status" | "checks" | "next_check_at" | "resolution">>,
+    at: string,
+  ): Promise<void> {
+    const u = this.unresolved.get(itemId);
+    if (!u) throw new Error(`Unknown unresolved item ${itemId}`);
+    Object.assign(u, patch, { updated_at: at });
+  }
+
+  async resolveUnresolvedFor(
+    scope: Scope,
+    paymentId: string,
+    resolution: string,
+    at: string,
+  ): Promise<void> {
+    for (const u of this.unresolved.values()) {
+      if (inScope(u, scope) && u.payment_id === paymentId && u.status === "open") {
+        Object.assign(u, { status: "resolved", resolution, updated_at: at });
+      }
+    }
+  }
+
+  async listUnresolved(scope: Scope): Promise<UnresolvedRow[]> {
+    return [...this.unresolved.values()].filter((u) => inScope(u, scope)).map(clone);
+  }
+
+  async recordGuardEvent(row: GuardEventRow): Promise<void> {
+    this.guardEvents.push(clone(row));
+  }
+
+  async countGuardEvents(scope: Scope): Promise<Record<GuardEventKind, number>> {
+    const out: Record<GuardEventKind, number> = {
+      idempotent_replay: 0,
+      idempotency_in_progress: 0,
+      idempotency_conflict: 0,
+      duplicate_order: 0,
+      failover_blocked_unknown: 0,
+      stale_transition_rejected: 0,
+    };
+    for (const g of this.guardEvents) if (inScope(g, scope)) out[g.kind]++;
+    return out;
+  }
+
+  async countActualDuplicates(
+    scope: Scope,
+  ): Promise<{ payments_multi_authorized: number; orders_multi_payment: number }> {
+    const auth = new Map<string, number>();
+    for (const a of this.attempts.values()) {
+      const p = this.payments.get(a.payment_id);
+      if (a.status === "authorized" && p && inScope(p, scope))
+        auth.set(a.payment_id, (auth.get(a.payment_id) ?? 0) + 1);
+    }
+    const orders = new Map<string, number>();
+    for (const p of this.payments.values())
+      if (inScope(p, scope)) orders.set(p.order_id, (orders.get(p.order_id) ?? 0) + 1);
+    return {
+      payments_multi_authorized: [...auth.values()].filter((n) => n > 1).length,
+      orders_multi_payment: [...orders.values()].filter((n) => n > 1).length,
+    };
   }
 
   async getPayment(scope: Scope, paymentId: string): Promise<PaymentRow | null> {

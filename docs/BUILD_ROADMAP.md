@@ -9,8 +9,8 @@ schedule slips, publish scoped V1 and keep remaining milestones explicit — nev
 | M1  | Foundations + first vertical slice: docs, setup, synthetic world, generator, adapter contract, PSP A, recorder, CLI demo                                                                                                  | 1–5, part 7 | V1      | Synthetic payment generated reproducibly, submitted to an independent simulated processor, outcome observed and recorded accurately incl. timeout after authorization; all slice tests pass | Done (committed 105edb7)    |
 | M2  | PSP B & C through the shared contract suite; signed provider event outbox with duplication/reordering; scenario library (outage, partial degradation, latency, drift, fee change, correlated outage); simulator QA report | 6–7         | V1      | Week-1 gate: three independent providers reproduce seeded outcomes incl. lost response; router has no access to hidden model                                                                | Done                        |
 | M3  | Next.js app skeleton + local Postgres (Supabase CLI) migrations; canonical payment state machine; `/api/v1/payments` create/get/attempts/capture/cancel; merchant-API idempotency; test API keys; correlation IDs         | 8–9         | V1      | API creates, authorizes, retrieves, captures and traces a synthetic payment; rejects invalid input/transitions; unresolved status returned correctly                                        | Done (committed 647aee1)    |
-| M4  | Capability registry + exclusions; pricing/FX engine (versioned); bootstrap observations; hierarchical smoothed estimator                                                                                                  | 10–12       | V1      | UK MC scored per eligible provider without executing all; sparse fallback deterministic; no-route and ineligible cases tested                                                               | **Done — awaiting review**  |
-| M5  | Five strategies + latency demo objective; decision logs; policies (versions); retry policy; three-layer idempotency; concurrency and crash recovery; unresolved queue                                                     | 13–14       | V1      | Week-2 gate: payment routes intelligently, records evidence, survives safe failure cases; no alternate auth after lost response                                                             | Next                        |
+| M4  | Capability registry + exclusions; pricing/FX engine (versioned); bootstrap observations; hierarchical smoothed estimator                                                                                                  | 10–12       | V1      | UK MC scored per eligible provider without executing all; sparse fallback deterministic; no-route and ineligible cases tested                                                               | Done (committed ea79af2)    |
+| M5  | Five strategies + latency demo objective; decision logs; policies (versions); retry policy; three-layer idempotency; concurrency and crash recovery; unresolved queue                                                     | 13–14       | V1      | Week-2 gate: payment routes intelligently, records evidence, survives safe failure cases; no alternate auth after lost response                                                             | **Done — awaiting review**  |
 | M6  | Health metrics + circuit breakers; webhook/event ingestion, dedupe, stale-event protection, replay/dead-letter                                                                                                            | 15–16       | V1      | Breaker opens only on appropriate signals; recovery; idempotent replay; all-route failure returns non-executed status                                                                       | Planned                     |
 | M7  | Central metric definitions + analytics; overview; transaction explorer + traces; policy, processor, simulator screens; Playwright                                                                                         | 17–20       | V1      | Every screen on the same API; drill-downs reconcile; no hardcoded KPIs                                                                                                                      | Planned                     |
 | M8  | Experiment lab + CLI runner + reference runs with manifests; security/QA; release docs; tag v1                                                                                                                            | 21          | V1      | Week-3 gate: publishable V1 with actual reproducible results, if tests pass                                                                                                                 | Planned                     |
@@ -44,6 +44,129 @@ machine, merchant API v1 (create/get/attempts/capture/cancel), idempotency, test
 static route, migrations with DB-enforced invariants, Next.js shell, OpenAPI conformance, CI
 workflow (written; not yet run, since there is no remote). Details:
 [reports/M3_COMPLETION_REPORT.md](reports/M3_COMPLETION_REPORT.md).
+
+## M5 plan (approved 2026-12-09 as drafted)
+
+Goal (spec §11 step 11, §12, §13): payments **route intelligently and safely**. RailIQ picks a
+processor with a versioned policy's strategy, records why, makes at most one safe retry after a
+confirmed failure, and never creates a second authorization after an uncertain outcome. Crashes
+mid-operation are recoverable. This is the week-2 gate.
+
+**1. Strategies** (ROUTE-01…03)
+
+- `lib/routing/strategies.ts`: pure functions over M4's evaluated candidates.
+  - `static_primary` (no failover): the merchant's preference order.
+  - `static_failover` (control): the same, plus the shared retry rules.
+  - `round_robin`: a seeded hash of the payment id over the eligible set. This is stateless, safe
+    under concurrency, reproducible, and gives a propensity of exactly 1/k.
+  - `least_cost`: lowest estimated success fee. Fees in different currencies are compared in
+    USD-equivalent via the FX snapshot.
+  - `highest_approval`: highest predicted approval.
+  - `lowest_latency` (demo objective): lowest predicted median latency. A small latency estimator
+    learns p50 per PSP and region from observations, with the same hierarchical fallback.
+  - `expected_contribution` (flagship): the M4 formula.
+- One deterministic tie-break chain (ROUTING_ENGINE §5): higher contribution → higher
+  probability → lower fee → merchant preference → provider id. The decision records which rule
+  broke the tie.
+- No arbitrary weighted sums: each strategy optimizes one stated objective.
+- If the model is missing or can't be loaded, every candidate uses the documented no-history
+  probability, and evidence says so.
+
+**2. Policies** (ROUTE-04, ROUTE-05 back end; the admin UI is M7)
+
+- `routing_policies` table with draft/active/archived versions. Fields: objective/strategy,
+  margin, allowed PSPs, country/network/amount restrictions and retry budget (0 or 1 in V1).
+  A partial unique index allows at most one active policy per merchant and environment.
+- Activating a policy archives the previous one in a single transaction and writes an audit log
+  entry. Rollback means activating a new version copied from an old one, so history is never
+  edited.
+- Validation rejects policies that try to disable mandatory rules, name unknown PSPs, have
+  empty allow-lists, or set a retry budget above 1.
+- Every decision stores the policy version it resolved at request start. CLI:
+  `npm run policy -- list | create | activate | rollback`.
+
+**3. Conservative retry / failover** (RETRY-02, RETRY-03)
+
+- The decision table in ROUTING_ENGINE §7 is coded as a pure `retryDecision(attempt, context)`
+  that returns `stop | retry_alternative | customer_action | verify_original`, with a reason.
+- At most one extra attempt, and only when all of these hold:
+  - a definitive failure with no authorization;
+  - a permitted reason (technical failure or processor unavailable);
+  - an eligible alternative that wasn't already tried;
+  - a compatible credential;
+  - remaining retry budget;
+  - no mandatory restriction.
+- The retry re-runs eligibility and scoring without the failed processor. The decision is
+  marked `attempt_context: retry` and records its own candidates and propensity. Retry
+  economics count only the incremental opportunity: the first attempt's fee is sunk and not
+  counted again.
+- State machine: a new `retry_route_selected` event (authorizing → authorizing) switches the
+  active attempt. The payment only reaches `failed` when no retry is allowed.
+- An `unknown` outcome is verified on the original provider (status lookup with bounded
+  polling and backoff) and never fails over. A confirmed "not authorized" can then use the
+  retry rules; still unresolved means the payment stays `unknown` and joins the unresolved queue.
+- **Authentication:** `POST /payments/{id}/authentication` resumes a `requires_action` payment
+  on the same provider. It completes the simulated challenge and authorizes with the same
+  attempt, and it is idempotent. No retry is allowed after `authentication_failed`.
+
+**4. Crash recovery and the unresolved queue** (IDEM-03, IDEM-04)
+
+- Operations gain `lease_owner` and `lease_expires_at`. The request handler takes the lease
+  before any provider call and refreshes it at each persisted step.
+- Fault-injection hooks in the handler (test-only) crash at three points: before send, after
+  send but before the response is recorded, and after state is persisted. Recovery proves each
+  case:
+  - **Before send:** the intent exists and the provider has nothing, so recovery verifies the
+    provider has no record, then marks the attempt `rejected_not_executed` or resumes it.
+  - **After send:** a status lookup with the stable provider key adopts the provider's real
+    result.
+  - **After persist:** recovery only finishes the operation record.
+- `unresolved_operations` queue table holds a reason, next check time, attempt count and a
+  maximum. `npm run recover` processes expired leases and due queue items with bounded backoff;
+  items that run out of attempts stay unresolved for manual review.
+- Idempotent replays of a recovered operation return the final result.
+
+**5. Duplicate-authorization accounting** (IDEM-06)
+
+- Counters kept apart, never merged into revenue:
+  - **attempted:** replays, concurrent duplicates, and retries blocked by the unknown rule;
+  - **prevented:** duplicates stopped by idempotency or constraints;
+  - **actual:** a reconciliation query asserting more than one authorized attempt per payment or
+    order is impossible; expected 0.
+- Exposed via `npm run report:duplicates`, and in the dashboard from M7.
+
+**Tests:**
+
+- Every strategy's ranking on fixed candidate sets, including the spec fixture (B wins on
+  contribution, C on cost, B on approval). Each tie-break level. Round-robin balance and
+  reproducibility. Missing model. Sparse data.
+- Policy validation, activation, a single active policy, rollback retaining old decisions, and a
+  decision pinned to its version when activation happens mid-flight.
+- The whole retry table. One retry at most. A technical failure on A followed by approval on B
+  gives 1 payment, 2 attempts and 1 authorization. A lost response after A authorized never
+  calls B. Not-found stays unknown.
+- Authentication success, failure and replay. The three crash points plus recovery. Concurrent
+  duplicate creates yield one logical operation. Expired-lease takeover. Queue backoff limits.
+- All of the above on memory and Postgres, plus an extended live smoke run with forced failover
+  and a lost-response case.
+
+**Out of scope:**
+
+- Health signals and circuit breakers that feed the `healthAllows` hook (M6).
+- Webhook ingestion as a resolution source (M6).
+- Running all strategies as experiment arms over the 100k dataset (M8).
+- Policy admin UI, preview and the decision lab (M7).
+
+**Owner decisions needed:**
+
+- (a) **Default active policy after M5:** `expected_contribution` with a retry budget of 1
+  (recommended, and what the gate asks for), or keep static preference active until M8 has
+  experiment evidence.
+- (b) **Round robin:** a stateless hash of the payment id (recommended), or a shared counter in
+  the database (strict rotation, but a write hotspot and harder to reproduce).
+- (c) **Recovery runner:** an on-demand `npm run recover` CLI that tests and the smoke run call
+  (recommended; scheduling comes with M6 operations), or a background timer inside the Next.js
+  server.
 
 ## M4 plan (approved 2026-12-09 as drafted)
 

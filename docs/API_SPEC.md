@@ -61,26 +61,47 @@ field) and echo a valid `X-Correlation-Id`. Capture and cancel responses include
 
 ## 3. Endpoints (phase-gated)
 
-| Method & path                                                    | Purpose                                                                        | Milestone             |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------- |
-| POST /payments                                                   | Create + eligibility/scoring + route + authorize                               | M3/M4 (strategies M5) |
-| GET /payments/{id}                                               | Retrieve canonical payment                                                     | M3                    |
-| GET /payments/{id}/attempts                                      | Attempts (fee estimates) + `routing_decisions` evidence                        | M3/M4                 |
-| POST /payments/{id}/capture                                      | Full capture (partial V2), same processor                                      | M3                    |
-| POST /payments/{id}/cancel                                       | Void an uncaptured authorization                                               | M3/V2                 |
-| POST /payments/{id}/refunds                                      | Refund ≤ captured, same processor                                              | V2                    |
-| POST /payments/{id}/authentication                               | Resume after simulated customer authentication                                 | M5                    |
-| GET /processors                                                  | Processor accounts + capabilities (M4: config in code, DB and `npm run score`) | M7                    |
-| GET /processors/health                                           | Health + breaker state                                                         | M6                    |
-| POST /processors/{id}/simulate-outage                            | Simulation-only fault control                                                  | M6                    |
-| GET/PUT /processors/{id}/account, /fee-schedules                 | Configuration (admin; M4: versioned in code + DB)                              | M7                    |
-| GET/POST /routing/policies; POST …/{version}/activate, …/archive | Policy versions                                                                | M5/M7                 |
-| POST /experiments; GET /experiments/{id}                         | Create run, status/results                                                     | M8                    |
-| GET /analytics/overview, /analytics/breakdowns                   | Metrics                                                                        | M7                    |
-| POST /copilot/query                                              | Read-only analyst                                                              | M13 (V2)              |
-| POST /webhooks/providers/{provider}                              | Provider webhook ingestion (separate from merchant events)                     | M6/M11                |
-| GET/POST/DELETE /developers/test-keys                            | Sandbox key management                                                         | M7                    |
-| GET /exports/{resource}                                          | CSV/JSON exports                                                               | M7                    |
+| Method & path                                                    | Purpose                                                                        | Milestone   |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------- |
+| POST /payments                                                   | Create + eligibility/scoring + policy strategy + authorize (≤1 retry)          | M3/M4/M5 ✅ |
+| GET /payments/{id}                                               | Retrieve canonical payment                                                     | M3          |
+| GET /payments/{id}/attempts                                      | Attempts (fee estimates) + `routing_decisions` evidence                        | M3/M4       |
+| POST /payments/{id}/capture                                      | Full capture (partial V2), same processor                                      | M3          |
+| POST /payments/{id}/cancel                                       | Void an uncaptured authorization                                               | M3/V2       |
+| POST /payments/{id}/refunds                                      | Refund ≤ captured, same processor                                              | V2          |
+| POST /payments/{id}/authentication                               | Resume after simulated customer authentication (same provider + attempt)       | M5 ✅       |
+| GET /processors                                                  | Processor accounts + capabilities (M4: config in code, DB and `npm run score`) | M7          |
+| GET /processors/health                                           | Health + breaker state                                                         | M6          |
+| POST /processors/{id}/simulate-outage                            | Simulation-only fault control                                                  | M6          |
+| GET/PUT /processors/{id}/account, /fee-schedules                 | Configuration (admin; M4: versioned in code + DB)                              | M7          |
+| GET/POST /routing/policies; POST …/{version}/activate, …/archive | Policy versions (M5: `npm run policy` CLI; HTTP admin in M7)                   | M5/M7       |
+| POST /experiments; GET /experiments/{id}                         | Create run, status/results                                                     | M8          |
+| GET /analytics/overview, /analytics/breakdowns                   | Metrics                                                                        | M7          |
+| POST /copilot/query                                              | Read-only analyst                                                              | M13 (V2)    |
+| POST /webhooks/providers/{provider}                              | Provider webhook ingestion (separate from merchant events)                     | M6/M11      |
+| GET/POST/DELETE /developers/test-keys                            | Sandbox key management                                                         | M7          |
+| GET /exports/{resource}                                          | CSV/JSON exports                                                               | M7          |
+
+### M5 semantics
+
+- **Policy pinning.** A payment stores the policy version active when it was created
+  (`policy_version`, e.g. `pol_merchant_nova_simulation_v1`); retries, verification and recovery
+  use it even if a newer version is activated meanwhile.
+- **One retry.** After a confirmed technical failure / processor unavailable, the create
+  response may show an authorization from a second processor. `GET …/attempts` then lists two
+  attempts (`attempt_context: first_attempt | retry`) and two routing decisions; the retry
+  decision carries `retry.{failed_attempt_id, failed_processor, why}` and never includes the
+  failed processor among its candidates. Issuer declines are not retried.
+- **Unknown is never failed over.** `202` + `status: unknown`; `GET /payments/{id}` re-checks the
+  original provider. Unresolved payments are also queued and re-checked by recovery with backoff.
+- **Authentication.** `requires_action` responses include `next_action: {type: "authenticate",
+authentication_id}`. `POST /payments/{id}/authentication` (Idempotency-Key required; body
+  `{simulated_result?: "succeeded" | "failed"}` — simulation only) resumes the same attempt on
+  the same provider and returns `200` with the final status (`202` if the resume outcome is
+  unknown). `409 invalid_state` if the payment is not `requires_action`.
+- **Internal (simulation only).** `POST /api/internal/recover` and
+  `POST /api/internal/simulation/faults` require `RAILIQ_ADMIN_TOKEN`, never a merchant key, and
+  return 404 when no token is configured.
 
 ## 4. Example
 

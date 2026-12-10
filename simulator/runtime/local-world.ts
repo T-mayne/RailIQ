@@ -6,6 +6,7 @@ import { generatePopulation, type Population } from "../generators/population.ts
 import { HiddenWorld } from "../hidden/world.ts";
 import { SimulatedProcessor } from "../processor-behaviors/simulated-processor.ts";
 import { SCENARIOS } from "../scenarios/library.ts";
+import type { Injection, Scenario } from "../scenarios/scenario.ts";
 
 /**
  * The single definition of the local synthetic world shared by `npm run db:seed` (which writes
@@ -36,5 +37,50 @@ export function localProcessors(clock: Clock): Record<ProviderId, SimulatedProce
     psp_a: new SimulatedProcessor({ providerId: "psp_a", world, clock }),
     psp_b: new SimulatedProcessor({ providerId: "psp_b", world, clock }),
     psp_c: new SimulatedProcessor({ providerId: "psp_c", world, clock }),
+  };
+}
+
+/**
+ * Local simulation with a control surface for demos and the live smoke test (M5).
+ * SIMULATION ONLY. `armFault` makes the NEXT authorization sent to `provider` (or any
+ * provider for "*") behave as `injection`, e.g. a technical failure or a lost response.
+ * RailIQ never sees this: it only observes the provider's responses.
+ */
+export interface LocalSimulation {
+  processors: Record<ProviderId, SimulatedProcessor>;
+  armFault(provider: ProviderId | "*", injection: Injection): void;
+  pendingFaults(): number;
+  completeAuthentication(
+    provider: ProviderId,
+    authenticationId: string,
+    succeed?: boolean,
+  ): "succeeded" | "failed";
+}
+
+export function localSimulation(clock: Clock): LocalSimulation {
+  const scenario: Scenario = { ...SCENARIOS.normal, injections: {} };
+  const world = new HiddenWorld(scenario, LOCAL_WORLD.fx, localWorldPopulation().credentials);
+  const faults: Array<{ provider: ProviderId | "*"; injection: Injection }> = [];
+  const processors = {
+    psp_a: new SimulatedProcessor({ providerId: "psp_a", world, clock }),
+    psp_b: new SimulatedProcessor({ providerId: "psp_b", world, clock }),
+    psp_c: new SimulatedProcessor({ providerId: "psp_c", world, clock }),
+  } satisfies Record<ProviderId, SimulatedProcessor>;
+  for (const [id, proc] of Object.entries(processors) as Array<[ProviderId, SimulatedProcessor]>) {
+    const original = proc.authorize.bind(proc);
+    proc.authorize = (request) => {
+      const i = faults.findIndex((f) => f.provider === id || f.provider === "*");
+      if (i >= 0 && !request.authentication) {
+        const [f] = faults.splice(i, 1);
+        scenario.injections![request.merchant_reference] = { [id]: f!.injection };
+      }
+      return original(request);
+    };
+  }
+  return {
+    processors,
+    armFault: (provider, injection) => faults.push({ provider, injection }),
+    pendingFaults: () => faults.length,
+    completeAuthentication: (p, id, succeed) => processors[p].completeAuthentication(id, succeed),
   };
 }

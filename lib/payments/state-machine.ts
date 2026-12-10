@@ -29,6 +29,7 @@ export const PAYMENT_EVENTS = [
   "auth_declined",
   "auth_requires_action",
   "auth_unknown",
+  "retry_route_selected",
   "authentication_completed",
   "capture_started",
   "capture_succeeded",
@@ -51,6 +52,9 @@ const TRANSITIONS: Record<PaymentEvent, Partial<Record<PaymentStatus, PaymentSta
   auth_declined: { authorizing: "failed", unknown: "failed" },
   auth_requires_action: { authorizing: "requires_action", unknown: "requires_action" },
   auth_unknown: { authorizing: "unknown" },
+  // The single V1 retry after a CONFIRMED failure (M5): switch the active attempt to a new
+  // route. From `unknown` only after the original provider confirmed no authorization.
+  retry_route_selected: { authorizing: "authorizing", unknown: "authorizing" },
   // Resume after simulated customer authentication (M5).
   authentication_completed: { requires_action: "authorizing" },
   capture_started: { authorized: "capture_pending" },

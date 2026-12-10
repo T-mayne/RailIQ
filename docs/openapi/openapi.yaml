@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RailIQ Merchant API (simulation)
-  version: 0.3.0
+  version: 0.4.0
   summary: RailIQ unified payment API. The /payments endpoints are implemented (M3); all other paths are design-only.
   description: |
     Non-production research prototype. Synthetic data and simulated processors only.
@@ -143,6 +143,41 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /payments/{payment_id}/authentication:
+    post:
+      tags: [Payments]
+      operationId: authenticatePayment
+      summary: Resume a requires_action payment after customer authentication (same provider, no failover)
+      parameters:
+        - $ref: "#/components/parameters/PaymentId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                simulated_result:
+                  type: string
+                  enum: [succeeded, failed]
+                  description: SIMULATION ONLY — the customer's outcome at the issuer challenge (default sampled)
+      responses:
+        "200":
+          description: Resumed; read `status` (authorized or failed)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "202":
+          description: Resume outcome unknown; verified on the same provider
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "501": { $ref: "#/components/responses/Error" }
   /payments/{payment_id}/refunds:
     post:
       tags: [Payments]
@@ -432,6 +467,7 @@ components:
           { type: [string, "null"], enum: [issuer_decline, technical, capability, null] }
         latency_ms: { type: [integer, "null"] }
         account_id: { type: string }
+        attempt_context: { type: string, enum: [first_attempt, retry] }
         estimated_fee_minor:
           { type: integer, description: Fee estimate recorded before the provider call; immutable }
         actual_fee_minor: { type: [integer, "null"], description: Null until reconciliation (M12) }
@@ -439,11 +475,32 @@ components:
         pricing_version: { type: string }
     RoutingDecision:
       type: object
-      description: Append-only decision trace persisted before the provider call (M4)
+      description: Append-only decision trace persisted before the provider call (M4; M5 adds retry context)
       properties:
         id: { type: string }
         attempt_id: { type: [string, "null"], description: Null when no route was eligible }
-        strategy: { type: string, description: "M4: static_preference" }
+        attempt_context: { type: string, enum: [first_attempt, retry] }
+        strategy:
+          type: string
+          enum:
+            [
+              static_primary,
+              static_failover,
+              round_robin,
+              least_cost,
+              highest_approval,
+              lowest_latency,
+              expected_contribution,
+            ]
+        retry:
+          type: [object, "null"]
+          description: For a retry decision, the failed attempt it follows and why a retry was allowed
+          properties:
+            failed_attempt_id: { type: string }
+            failed_processor: { type: string }
+            failure_reason: { type: [string, "null"] }
+            why: { type: string }
+            alert: { type: string }
         selected_processor: { type: [string, "null"] }
         tie_break_rule: { type: string }
         selection_propensity: { type: number, minimum: 0, maximum: 1 }
@@ -460,6 +517,7 @@ components:
           items:
             type: object
             properties:
+              rank: { type: integer, minimum: 1, description: "Strategy rank; 1 = selected" }
               processor: { type: string }
               account_id: { type: string }
               predicted_approval: { type: number }
@@ -482,6 +540,13 @@ components:
               pricing_version: { type: string }
               expected_contribution_minor: { type: integer }
               expected_contribution_reporting_minor: { type: integer }
+              predicted_latency_ms: { type: integer }
+              latency_evidence:
+                type: object
+                properties:
+                  n: { type: integer }
+                  fallback_level: { type: string, enum: [region, psp, default] }
+                  model: { type: string }
         excluded:
           type: array
           items:
@@ -511,6 +576,7 @@ components:
                   idempotency_key_required,
                   idempotency_conflict,
                   idempotency_in_progress,
+                  authentication_unavailable,
                   duplicate_order,
                   credential_not_found,
                   sensitive_data_rejected,

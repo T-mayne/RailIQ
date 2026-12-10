@@ -149,12 +149,12 @@ for (const { kind, enabled } of KINDS) {
       expect(attempts.routing_decisions).toHaveLength(1);
       expect(d).toMatchObject({
         attempt_id: attempts.data[0].id,
-        strategy: "static_preference",
+        strategy: "static_primary",
         selected_processor: "psp_a",
         tie_break_rule: "merchant_preference_order",
         selection_propensity: 1,
         versions: {
-          policy: "static_preference.v2",
+          policy: "pol_merchant_nova_simulation_v1",
           capabilities: "novacommerce.capabilities.v1",
           pricing: "novacommerce.pricing.v1",
           fx_snapshot: SYNTHETIC_FX_V1.id,

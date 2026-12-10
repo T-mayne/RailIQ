@@ -8,6 +8,7 @@
  * The API key is written to .env.local (git-ignored) and never printed in full.
  * Refuses to run against anything but localhost.
  */
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import postgres from "postgres";
 import { generateTestApiKey } from "../lib/api/keys.ts";
@@ -102,6 +103,21 @@ try {
     modelVersion = m.model_version;
   }
 
+  // M5: an active routing policy v1 (expected_contribution, one retry), if none exists yet.
+  const [hasPolicy] = await sql`select 1 from routing_policies
+    where merchant_id = ${scope.merchant_id} and environment = ${scope.environment} limit 1`;
+  if (!hasPolicy) {
+    const at = new Date().toISOString();
+    await sql`insert into routing_policies (policy_id, merchant_id, environment, version, status,
+        strategy, margin_bps, allowed_processors, processor_rules, retry_budget, notes, created_by,
+        created_at, activated_by, activated_at)
+      values (${`pol_${scope.merchant_id}_${scope.environment}_v1`}, ${scope.merchant_id},
+        ${scope.environment}, 1, 'active', 'expected_contribution',
+        ${LOCAL_WORLD.merchant.contribution_margin_bps}, ${[...LOCAL_WORLD.merchant.processor_preference]},
+        '[]', 1, 'seeded default (M5)', 'db:seed', ${at}, 'db:seed', ${at})`;
+  }
+  const adminToken = `adm_test_${randomBytes(32).toString("base64url")}`;
+
   const key = generateTestApiKey();
   await sql`insert into api_keys (key_id, merchant_id, environment, hashed_key, prefix)
     values (${`key_${key.hash.slice(0, 16)}`}, ${scope.merchant_id}, ${scope.environment}, ${key.hash}, ${key.prefix})`;
@@ -111,11 +127,17 @@ try {
   const kept = existsSync(path)
     ? readFileSync(path, "utf8")
         .split("\n")
-        .filter((l) => l && !/^(RAILIQ_TEST_API_KEY|DATABASE_URL)=/.test(l))
+        .filter((l) => l && !/^(RAILIQ_TEST_API_KEY|RAILIQ_ADMIN_TOKEN|DATABASE_URL)=/.test(l))
     : [];
   writeFileSync(
     path,
-    [...kept, `DATABASE_URL=${url}`, `RAILIQ_TEST_API_KEY=${key.key}`, ""].join("\n"),
+    [
+      ...kept,
+      `DATABASE_URL=${url}`,
+      `RAILIQ_TEST_API_KEY=${key.key}`,
+      `RAILIQ_ADMIN_TOKEN=${adminToken}`,
+      "",
+    ].join("\n"),
   );
 
   const [counts] = await sql`select
@@ -125,7 +147,9 @@ try {
     (select count(*) from pricing_agreements)::int as pricing_agreements,
     (select count(*) from routing_observations)::int as routing_observations,
     (select count(*) from model_versions)::int as model_versions,
-    (select count(*) from api_keys where revoked_at is null)::int as active_keys`;
+    (select count(*) from api_keys where revoked_at is null)::int as active_keys,
+    (select policy_id from routing_policies where status = 'active'
+       and merchant_id = ${scope.merchant_id}) as active_policy`;
   console.log(
     JSON.stringify(
       {

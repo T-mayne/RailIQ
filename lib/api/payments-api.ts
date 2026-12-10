@@ -5,11 +5,15 @@ import type { CapabilityRegistry } from "../eligibility/registry.ts";
 import type { EstimatorModel } from "../estimation/hierarchical.ts";
 import type { FxSnapshot } from "../money/fx.ts";
 import type { PricingBook } from "../pricing/agreements.ts";
+import type { LatencyModel } from "../estimation/latency.ts";
 import {
-  evaluateRoutes,
-  selectStaticPreference,
-  type RoutingEvaluation,
-} from "../routing/candidates.ts";
+  builtinDefaultPolicy,
+  policyRestrictions,
+  type RoutingPolicyRow,
+} from "../policies/policy.ts";
+import { retryDecision } from "../payments/retry.ts";
+import { evaluateRoutes, type RoutingEvaluation } from "../routing/candidates.ts";
+import { selectRoute } from "../routing/strategies.ts";
 import { MAX_AMOUNT_MINOR } from "../money/currency.ts";
 import { resolveFromStatus } from "../payments/attempt-recorder.ts";
 import { type PaymentEvent, type PaymentStatus, transition } from "../payments/state-machine.ts";
@@ -17,13 +21,17 @@ import { Currency, type ProviderId } from "../payments/types.ts";
 import type {
   AuthorizationResult,
   LifecycleResult,
+  NormalizedReason,
   PaymentProcessor,
 } from "../processors/contract.ts";
 import {
   DuplicateOrderError,
   type AttemptRow,
   type AttemptStatus,
+  type CredentialRow,
+  type GuardEventKind,
   type OperationRow,
+  type UnresolvedRow,
   type OperationType,
   type PaymentEventRow,
   type PaymentRow,
@@ -45,9 +53,11 @@ import { hashApiKey, parseBearer } from "./keys.ts";
  *     across the network call).
  *  4. Apply results through the state machine with compare-and-set.
  *  5. Complete the operation with the exact response so replays return the same body.
- * Routing (M4): eligibility → per-candidate approval estimate, fee and expected contribution →
- * selection by the merchant's static preference, with NO failover (M5 adds the strategies).
- * The full evaluation is persisted as a routing decision before the provider call.
+ * Routing (M5): the merchant's active policy (pinned on the payment) chooses a strategy over
+ * eligible, scored candidates; the decision is persisted before the provider call. At most one
+ * retry, only after a CONFIRMED failure with a permitted reason; an unknown outcome is
+ * verified on the original provider and never failed over. Operations run under a lease;
+ * `recover()` finishes crashed operations and works the unresolved queue with backoff.
  */
 
 export interface ApiDeps {
@@ -58,16 +68,34 @@ export interface ApiDeps {
   fx: FxSnapshot;
   /** Approval estimator trained on logged observations (an empty model = no-history fallback). */
   model: EstimatorModel;
-  /** Static processor preference per merchant (M3/M4 policy). */
+  /** Latency medians for the lowest_latency objective (optional; documented default). */
+  latency?: LatencyModel;
+  /** Merchant processor preference (static strategies and tie-breaks). */
   preferenceFor: (merchantId: string) => ProviderId[];
-  /** Pre-processing contribution margin, basis points. */
+  /** Margin used by the built-in default policy when a merchant has none active. */
   marginBpsFor: (merchantId: string) => number;
   clock: Clock;
   /** Override for deterministic ids in tests. */
   newId?: (prefix: string) => string;
+  /** Lease owner id for this process (default: random). */
+  instanceId?: string;
+  /** Operation lease length (default 30 s). */
+  leaseMs?: number;
+  /** Unresolved-queue backoff (defaults: 6 checks, 30 s doubling, 15 min cap). */
+  unresolved?: Partial<{ maxChecks: number; baseDelayMs: number; maxDelayMs: number }>;
+  /** SIMULATION ONLY: the customer completes an authentication challenge with the issuer. */
+  customerAuthentication?: (
+    processor: ProviderId,
+    authenticationId: string,
+    succeed?: boolean,
+  ) => "succeeded" | "failed";
+  /** TEST ONLY: throw SimulatedCrash at a named point to exercise recovery. */
+  faults?: (
+    point: FaultPoint,
+    info: { payment_id: string | null; operation_id: string | null },
+  ) => void;
 }
 
-const POLICY_VERSION = "static_preference.v2";
 const MAX_BODY_BYTES = 64 * 1024;
 const PAN_LIKE = /\d{12,19}/;
 
@@ -88,6 +116,10 @@ const CreatePaymentBody = z
 
 const CaptureBody = z.object({ amount_minor: z.number().int().positive().optional() }).strict();
 const CancelBody = z.object({}).strict();
+/** simulated_result: SIMULATION ONLY — what the customer did at the issuer's challenge. */
+const AuthenticationBody = z
+  .object({ simulated_result: z.enum(["succeeded", "failed"]).optional() })
+  .strict();
 
 // ------------------------------------------------------------------ HTTP plumbing
 
@@ -203,6 +235,7 @@ function attemptResource(a: AttemptRow) {
     normalized_reason: a.normalized_reason,
     failure_class: a.failure_class,
     latency_ms: a.latency_ms,
+    attempt_context: a.attempt_context,
     estimated_fee_minor: a.estimated_fee_minor,
     actual_fee_minor: a.actual_fee_minor,
     fee_currency: a.fee_currency,
@@ -214,8 +247,13 @@ function attemptResource(a: AttemptRow) {
 
 // ------------------------------------------------------------------ routing evidence
 
-function candidateEvidence(e: RoutingEvaluation) {
-  return e.candidates.map((c) => ({
+/** Candidates in the strategy's rank order (rank 1 = selected), with all evidence. */
+function candidateEvidence(e: RoutingEvaluation, ranking: ProviderId[]) {
+  const ordered = [...e.candidates].sort(
+    (x, y) => ranking.indexOf(x.processor_id) - ranking.indexOf(y.processor_id),
+  );
+  return ordered.map((c, i) => ({
+    rank: i + 1,
     processor: c.processor_id,
     account_id: c.account_id,
     predicted_approval: Math.round(c.estimate.probability * 1e6) / 1e6,
@@ -233,14 +271,73 @@ function candidateEvidence(e: RoutingEvaluation) {
     pricing_version: c.fee.pricing_version,
     expected_contribution_minor: c.expected_contribution_minor,
     expected_contribution_reporting_minor: c.expected_contribution_reporting_minor,
+    predicted_latency_ms: c.latency.p50_ms,
+    latency_evidence: {
+      n: c.latency.n,
+      fallback_level: c.latency.fallback_level,
+      model: e.versions.latency_model,
+    },
   }));
 }
 
-// ------------------------------------------------------------------ handler
+// ------------------------------------------------------------------ service
 
-export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Response> {
+/** Test-only crash points (spec §13: crash before send / after send / after persist). */
+export type FaultPoint = "after_intent" | "after_send" | "after_persist";
+export class SimulatedCrash extends Error {
+  constructor(readonly point: FaultPoint) {
+    super(`simulated crash at ${point}`);
+    this.name = "SimulatedCrash";
+  }
+}
+class LeaseLost extends Error {}
+
+export interface RecoverySummary {
+  expired_operations: number;
+  recovered: number;
+  released: number;
+  unresolved_checked: number;
+  resolved: number;
+  rescheduled: number;
+  exhausted: number;
+}
+
+interface RetryInfo {
+  failed_attempt_id: string;
+  failed_processor: ProviderId;
+  failure_reason: string | null;
+  why: string;
+  alert?: string;
+}
+
+interface Flow {
+  scope: Scope;
+  ctx: Ctx | null;
+  source: PaymentEventRow["source"];
+  operationId: string | null;
+  policy: RoutingPolicyRow;
+  credential: CredentialRow;
+}
+
+export function createPaymentService(deps: ApiDeps): {
+  handle: (req: Request) => Promise<Response>;
+  recover: (opts?: { limit?: number }) => Promise<RecoverySummary>;
+} {
   const newId = deps.newId ?? ((prefix: string) => `${prefix}_${randomUUID().replace(/-/g, "")}`);
   const now = () => deps.clock.now().toISOString();
+  const later = (ms: number) => new Date(deps.clock.now().getTime() + ms).toISOString();
+  const owner = deps.instanceId ?? newId("inst");
+  const leaseMs = deps.leaseMs ?? 30_000;
+  const queueCfg = {
+    maxChecks: 6,
+    baseDelayMs: 30_000,
+    maxDelayMs: 15 * 60_000,
+    ...deps.unresolved,
+  };
+  const fault = (
+    point: FaultPoint,
+    info: { payment_id: string | null; operation_id: string | null },
+  ) => deps.faults?.(point, info);
 
   async function authenticate(req: Request): Promise<Scope> {
     const parsed = parseBearer(req.headers.get("authorization"));
@@ -271,9 +368,28 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
     return key;
   }
 
+  async function guard(
+    scope: Scope,
+    kind: GuardEventKind,
+    payment_id: string | null,
+    operation_type: string | null,
+    detail: Record<string, unknown> = {},
+  ) {
+    await deps.store.recordGuardEvent({
+      ...scope,
+      event_id: newId("grd"),
+      kind,
+      payment_id,
+      operation_type,
+      detail,
+      occurred_at: now(),
+    });
+  }
+
   /**
-   * Run a mutating operation exactly once per (scope, type, Idempotency-Key).
-   * `work` returns the response to store and send; replays return it with HTTP 200.
+   * Run a mutating operation exactly once per (scope, type, Idempotency-Key), under an
+   * execution lease. `work` returns the response to store and send; replays return it with
+   * HTTP 200. A crash leaves the operation in progress with an expiring lease for recovery.
    */
   async function once(
     scope: Scope,
@@ -297,6 +413,8 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
       payment_id: null,
       response_status: null,
       response_body: null,
+      lease_owner: owner,
+      lease_expires_at: later(leaseMs),
       created_at: now(),
       completed_at: null,
     };
@@ -304,6 +422,7 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
     if (!claim.claimed) {
       const existing = claim.existing;
       if (existing.request_hash !== request_hash) {
+        await guard(scope, "idempotency_conflict", existing.payment_id, type);
         throw new ApiError(
           409,
           "idempotency_conflict",
@@ -313,6 +432,7 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         );
       }
       if (existing.status === "in_progress") {
+        await guard(scope, "idempotency_in_progress", existing.payment_id, type);
         throw new ApiError(
           409,
           "idempotency_in_progress",
@@ -321,15 +441,17 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
           existing.payment_id,
         );
       }
+      await guard(scope, "idempotent_replay", existing.payment_id, type);
       return respond(200, existing.response_body, ctx, { "idempotent-replayed": "true" });
     }
     let result: { status: number; body: unknown; payment_id: string | null };
     try {
       result = await work(operation_id);
     } catch (e) {
-      if (!(e instanceof ApiError)) throw e; // leave in_progress: recovery job (M6) resolves it
+      if (!(e instanceof ApiError)) throw e; // stays in_progress; lease expiry hands it to recover()
       result = { status: e.status, body: errorBody(e, ctx), payment_id: e.payment_id };
     }
+    fault("after_persist", { payment_id: result.payment_id, operation_id });
     await deps.store.completeOperation(operation_id, {
       response_status: result.status,
       response_body: result.body,
@@ -343,7 +465,7 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
     source: PaymentEventRow["source"],
     ctx: Ctx | null,
     detail: Record<string, unknown> = {},
-  ): Omit<PaymentEventRow, "payment_id" | "previous_status" | "new_status"> {
+  ) {
     return {
       event_id: newId("pev"),
       type,
@@ -388,6 +510,374 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
     return p;
   }
 
+  async function renew(f: Flow) {
+    if (f.operationId && !(await deps.store.renewLease(f.operationId, owner, later(leaseMs)))) {
+      throw new LeaseLost(`lease lost for ${f.operationId}`);
+    }
+  }
+
+  // ------------------------------------------------------------- policies
+  async function activePolicy(scope: Scope): Promise<RoutingPolicyRow> {
+    return (
+      (await deps.store.getActivePolicy(scope)) ??
+      builtinDefaultPolicy(
+        scope,
+        deps.preferenceFor(scope.merchant_id),
+        deps.marginBpsFor(scope.merchant_id),
+        now(),
+      )
+    );
+  }
+
+  async function policyOf(scope: Scope, p: PaymentRow): Promise<RoutingPolicyRow> {
+    if (p.policy_version !== "builtin_default") {
+      const pinned = await deps.store.getPolicy(scope, p.policy_version);
+      if (pinned) return pinned;
+    }
+    return builtinDefaultPolicy(
+      scope,
+      deps.preferenceFor(scope.merchant_id),
+      deps.marginBpsFor(scope.merchant_id),
+      p.created_at,
+    );
+  }
+
+  // ------------------------------------------------------------- routing + authorization
+  function evaluate(f: Flow, p: PaymentRow, exclude: ProviderId[]) {
+    const preference = deps.preferenceFor(f.scope.merchant_id);
+    const restricted = policyRestrictions(f.policy, f.credential, p, deps.fx);
+    const allowed = preference.filter(
+      (id) =>
+        f.policy.allowed_processors.includes(id) &&
+        deps.processors[id] !== undefined &&
+        !restricted.has(id),
+    );
+    const evaluation = evaluateRoutes(
+      {
+        merchant_id: f.scope.merchant_id,
+        amount_minor: p.amount_minor,
+        currency: p.currency,
+        at: p.created_at,
+        credential: f.credential,
+        allowed,
+        margin_bps: f.policy.margin_bps,
+        exclude,
+      },
+      {
+        registry: deps.registry,
+        pricing: deps.pricing,
+        fx: deps.fx,
+        model: deps.model,
+        latency: deps.latency,
+      },
+    );
+    evaluation.excluded = evaluation.excluded.map((x) =>
+      x.reason === "not_allowed_by_policy" && restricted.has(x.processor_id)
+        ? { ...x, reason: restricted.get(x.processor_id)! as never }
+        : x,
+    );
+    const selection = selectRoute(evaluation, f.policy.strategy, {
+      preference,
+      payment_id: p.payment_id,
+    });
+    return { evaluation, selection };
+  }
+
+  /** Route and authorize attempt `index` (1, or 2 = the single V1 retry). */
+  async function routeAttempt(
+    f: Flow,
+    p: PaymentRow,
+    index: 1 | 2,
+    retry: RetryInfo | null,
+  ): Promise<PaymentRow> {
+    const tried = retry ? [retry.failed_processor] : [];
+    const { evaluation, selection } = evaluate(f, p, tried);
+    const at = now();
+    const decision = {
+      decision_id: newId("rdec"),
+      payment_id: p.payment_id,
+      strategy: selection.strategy,
+      policy_version: f.policy.policy_id,
+      registry_version: evaluation.versions.registry,
+      pricing_book: evaluation.versions.pricing_book,
+      model_version: evaluation.versions.model,
+      fx_snapshot_id: evaluation.versions.fx_snapshot,
+      tie_break_rule: selection.tie_break_rule,
+      selection_propensity: selection.selection_propensity,
+      candidates: candidateEvidence(evaluation, selection.ranking),
+      excluded: evaluation.excluded,
+      attempt_context: (index === 1 ? "first_attempt" : "retry") as "first_attempt" | "retry",
+      retry,
+      created_at: at,
+    };
+
+    if (!selection.selected) {
+      await deps.store.insertRoutingDecision({
+        ...decision,
+        attempt_id: null,
+        selected_processor: null,
+      });
+      if (index === 1) {
+        const reason =
+          evaluation.excluded.length > 0 &&
+          evaluation.excluded.every((e) => e.reason === "credential_expired")
+            ? "credential_expired"
+            : "no_eligible_route";
+        return (
+          (await move(
+            f.scope,
+            p,
+            "no_eligible_route",
+            f.source,
+            f.ctx,
+            { reason, decision_id: decision.decision_id },
+            { failure_reason: reason },
+          )) ?? p
+        );
+      }
+      // Retry allowed but no alternative route: the original confirmed failure stands.
+      return (
+        (await move(
+          f.scope,
+          p,
+          "auth_declined",
+          f.source,
+          f.ctx,
+          { retry: "no_alternative_route", decision_id: decision.decision_id },
+          {
+            failure_reason: retry?.failure_reason ?? "declined",
+          },
+        )) ?? p
+      );
+    }
+    const chosen = selection.selected;
+    const attempt: AttemptRow = {
+      attempt_id: newId("att"),
+      payment_id: p.payment_id,
+      attempt_index: index,
+      processor_id: chosen.processor_id,
+      account_id: chosen.account_id,
+      provider_operation_key: `${p.payment_id}:auth:${index}`,
+      provider_reference: null,
+      status: "intent_recorded",
+      raw_code: null,
+      normalized_reason: null,
+      failure_class: null,
+      latency_ms: null,
+      estimated_fee_minor: chosen.fee.success_fee_minor,
+      fee_currency: chosen.fee.currency,
+      fee_breakdown: {
+        success: chosen.fee.success_components,
+        failed: chosen.fee.failed_components,
+        failed_fee_minor: chosen.fee.failed_fee_minor,
+      },
+      pricing_version: chosen.fee.pricing_version,
+      actual_fee_minor: null,
+      attempt_context: decision.attempt_context,
+      authentication_id: null,
+      created_at: at,
+      updated_at: at,
+    };
+    // Persist intent (attempt + decision + route) BEFORE the provider call.
+    await deps.store.insertAttempt(attempt);
+    await deps.store.insertRoutingDecision({
+      ...decision,
+      attempt_id: attempt.attempt_id,
+      selected_processor: chosen.processor_id,
+    });
+    const authorizing = await move(
+      f.scope,
+      p,
+      index === 1 ? "route_selected" : "retry_route_selected",
+      f.source,
+      f.ctx,
+      {
+        processor: chosen.processor_id,
+        decision_id: decision.decision_id,
+        strategy: selection.strategy,
+        policy_version: f.policy.policy_id,
+        ...(retry ? { retry } : {}),
+      },
+      { processor_id: chosen.processor_id, active_attempt_id: attempt.attempt_id },
+    );
+    if (!authorizing) throw new Error("payment changed concurrently during routing");
+    fault("after_intent", { payment_id: p.payment_id, operation_id: f.operationId });
+    return sendAndApply(f, authorizing, attempt);
+  }
+
+  async function sendAuthorization(
+    p: PaymentRow,
+    attempt: AttemptRow,
+    credential: CredentialRow,
+    resume?: { authentication_id: string },
+  ): Promise<AuthorizationResult> {
+    try {
+      return await processorFor(attempt.processor_id).authorize({
+        provider_operation_key: resume
+          ? `${attempt.provider_operation_key}:resume`
+          : attempt.provider_operation_key,
+        merchant_reference: p.payment_id,
+        attempt_id: attempt.attempt_id,
+        amount_minor: p.amount_minor,
+        currency: p.currency,
+        credential: {
+          credential_id: credential.credential_id,
+          token_type: credential.token_type,
+          token_provider: credential.token_provider,
+          card_network: credential.card_network,
+          issuer_country: credential.issuer_country,
+          funding_type: credential.funding_type,
+        },
+        capture_method: "manual",
+        ...(resume ? { authentication: resume } : {}),
+      });
+    } catch {
+      // We cannot know whether the provider executed: unknown, never failure.
+      return {
+        outcome: "unknown",
+        provider_reference: null,
+        error: "connection_reset",
+        normalized_reason: "unknown_outcome",
+        latency_ms: 0,
+      };
+    }
+  }
+
+  async function sendAndApply(
+    f: Flow,
+    p: PaymentRow,
+    attempt: AttemptRow,
+    resume?: { authentication_id: string },
+  ): Promise<PaymentRow> {
+    await renew(f);
+    const result = await sendAuthorization(p, attempt, f.credential, resume);
+    fault("after_send", { payment_id: p.payment_id, operation_id: f.operationId });
+    return applyResult(f, p, attempt, result);
+  }
+
+  async function applyResult(
+    f: Flow,
+    p: PaymentRow,
+    attempt: AttemptRow,
+    result: AuthorizationResult,
+  ): Promise<PaymentRow> {
+    const { attemptStatus, evt, failure_reason } = interpretAuthorization(result);
+    const normalized = "normalized_reason" in result ? result.normalized_reason : null;
+    await deps.store.updateAttempt(
+      attempt.attempt_id,
+      {
+        status: attemptStatus,
+        provider_reference: result.provider_reference ?? attempt.provider_reference,
+        raw_code: "raw_code" in result ? result.raw_code : null,
+        normalized_reason: normalized,
+        failure_class: result.outcome === "declined" ? result.failure_class : null,
+        latency_ms: result.latency_ms,
+        ...(result.outcome === "requires_action"
+          ? { authentication_id: result.next_action.authentication_id }
+          : {}),
+      },
+      now(),
+    );
+    if (attemptStatus === "confirmed_failure" || attemptStatus === "rejected_not_executed") {
+      const rd = retryDecision({
+        attempt_status: attemptStatus,
+        normalized_reason: normalized,
+        attempts_made: attempt.attempt_index,
+        retry_budget: f.policy.retry_budget,
+      });
+      if (rd.allowed && attempt.attempt_index === 1) {
+        return routeAttempt(f, p, 2, {
+          failed_attempt_id: attempt.attempt_id,
+          failed_processor: attempt.processor_id,
+          failure_reason,
+          why: rd.why,
+          ...(rd.alert ? { alert: rd.alert } : {}),
+        });
+      }
+    }
+    if (attemptStatus === "unknown" && f.policy.retry_budget > attempt.attempt_index - 1) {
+      // The retry rules would otherwise consider another route: record that we did NOT.
+      await guard(f.scope, "failover_blocked_unknown", p.payment_id, "payment.authorize", {
+        attempt_id: attempt.attempt_id,
+        processor: attempt.processor_id,
+      });
+    }
+    const final = await move(
+      f.scope,
+      p,
+      evt,
+      "provider_result",
+      f.ctx,
+      { outcome: result.outcome, attempt_id: attempt.attempt_id },
+      failure_reason ? { failure_reason } : {},
+    );
+    if (!final) throw new Error("payment changed concurrently during authorization");
+    if (final.status === "unknown")
+      await enqueue(
+        f.scope,
+        final.payment_id,
+        "verify_authorization",
+        "authorization_outcome_unknown",
+      );
+    return final;
+  }
+
+  async function enqueue(
+    scope: Scope,
+    payment_id: string,
+    kind: UnresolvedRow["kind"],
+    reason: string,
+  ) {
+    const at = now();
+    await deps.store.enqueueUnresolved({
+      ...scope,
+      item_id: newId("unr"),
+      payment_id,
+      kind,
+      reason,
+      status: "open",
+      checks: 0,
+      max_checks: queueCfg.maxChecks,
+      next_check_at: later(queueCfg.baseDelayMs),
+      resolution: null,
+      created_at: at,
+      updated_at: at,
+    });
+  }
+
+  async function createResult(
+    scope: Scope,
+    p: PaymentRow,
+  ): Promise<{ status: number; body: unknown; payment_id: string }> {
+    if (p.status === "failed" && p.active_attempt_id === null) {
+      const decisions = await deps.store.listRoutingDecisions(scope, p.payment_id);
+      throw new ApiError(
+        422,
+        "no_eligible_route",
+        `No eligible route (${p.failure_reason}); no authorization was attempted`,
+        false,
+        p.payment_id,
+        {
+          payment: paymentResource(p),
+          excluded: decisions.at(-1)?.excluded ?? [],
+        },
+      );
+    }
+    const resource: Record<string, unknown> = paymentResource(p);
+    if (p.status === "requires_action") {
+      const a = (await deps.store.listAttempts(scope, p.payment_id)).find(
+        (x) => x.attempt_id === p.active_attempt_id,
+      );
+      if (a?.authentication_id)
+        resource.next_action = { type: "authenticate", authentication_id: a.authentication_id };
+    }
+    return {
+      status: p.status === "unknown" || p.status === "authorizing" ? 202 : 201,
+      body: resource,
+      payment_id: p.payment_id,
+    };
+  }
+
   // ---------------------------------------------------------------- POST /payments
   async function createPayment(req: Request, ctx: Ctx): Promise<Response> {
     const scope = await authenticate(req);
@@ -400,228 +890,83 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         "Metadata must not contain card-number-like values",
       );
     }
-
-    return once(scope, "payment.create", key, { path: "POST /payments", body }, ctx, async () => {
-      const credential = await deps.store.getCredential(scope, body.credential_id);
-      if (!credential) {
-        throw new ApiError(422, "credential_not_found", "Unknown credential for this merchant");
-      }
-      const payment_id = newId("pay");
-      const created = now();
-      const base: PaymentRow = {
-        ...scope,
-        payment_id,
-        order_id: body.order_id,
-        credential_id: body.credential_id,
-        amount_minor: body.amount_minor,
-        currency: body.currency,
-        capture_method: body.capture_method,
-        status: "routing",
-        processor_id: null,
-        active_attempt_id: null,
-        failure_reason: null,
-        amount_captured_minor: 0,
-        policy_version: POLICY_VERSION,
-        created_at: created,
-        updated_at: created,
-      };
-      try {
-        await deps.store.insertPayment(base, {
-          ...event("created", "api", ctx, { order_id: body.order_id }),
+    return once(
+      scope,
+      "payment.create",
+      key,
+      { path: "POST /payments", body },
+      ctx,
+      async (operationId) => {
+        const credential = await deps.store.getCredential(scope, body.credential_id);
+        if (!credential)
+          throw new ApiError(422, "credential_not_found", "Unknown credential for this merchant");
+        // The policy is resolved ONCE and pinned on the payment (retries and recovery reuse it).
+        const policy = await activePolicy(scope);
+        const payment_id = newId("pay");
+        const created = now();
+        const base: PaymentRow = {
+          ...scope,
           payment_id,
-          previous_status: null,
-          new_status: "routing",
-        });
-      } catch (e) {
-        if (e instanceof DuplicateOrderError) {
-          throw new ApiError(409, "duplicate_order", "This order_id already has a payment");
-        }
-        throw e;
-      }
-
-      const preference = deps.preferenceFor(scope.merchant_id);
-      const evaluation = evaluateRoutes(
-        {
-          merchant_id: scope.merchant_id,
+          order_id: body.order_id,
+          credential_id: body.credential_id,
           amount_minor: body.amount_minor,
           currency: body.currency,
-          at: created,
-          credential,
-          allowed: preference.filter((p) => deps.processors[p] !== undefined),
-          margin_bps: deps.marginBpsFor(scope.merchant_id),
-        },
-        { registry: deps.registry, pricing: deps.pricing, fx: deps.fx, model: deps.model },
-      );
-      const selection = selectStaticPreference(evaluation, preference);
-      const decision = {
-        decision_id: newId("rdec"),
-        payment_id,
-        strategy: selection.strategy,
-        policy_version: POLICY_VERSION,
-        registry_version: evaluation.versions.registry,
-        pricing_book: evaluation.versions.pricing_book,
-        model_version: evaluation.versions.model,
-        fx_snapshot_id: evaluation.versions.fx_snapshot,
-        tie_break_rule: selection.tie_break_rule,
-        selection_propensity: selection.selection_propensity,
-        candidates: candidateEvidence(evaluation),
-        excluded: evaluation.excluded,
-        created_at: created,
-      };
-
-      if (!selection.selected) {
-        const reason =
-          evaluation.excluded.length > 0 &&
-          evaluation.excluded.every((e) => e.reason === "credential_expired")
-            ? "credential_expired"
-            : "no_eligible_route";
-        await deps.store.insertRoutingDecision({
-          ...decision,
-          attempt_id: null,
-          selected_processor: null,
-        });
-        const failed = await move(
-          scope,
-          base,
-          "no_eligible_route",
-          "api",
-          ctx,
-          {
-            reason,
-            decision_id: decision.decision_id,
-            registry_version: evaluation.versions.registry,
-          },
-          { failure_reason: reason },
-        );
-        throw new ApiError(
-          422,
-          "no_eligible_route",
-          `No eligible route (${reason}); no authorization was attempted`,
-          false,
-          payment_id,
-          { payment: failed ? paymentResource(failed) : undefined, excluded: evaluation.excluded },
-        );
-      }
-      const chosen = selection.selected;
-
-      // Persist intent (attempt + fee estimate, decision evidence, route on the payment)
-      // BEFORE the provider call.
-      const attempt_id = newId("att");
-      const provider_operation_key = `${payment_id}:auth:1`;
-      await deps.store.insertAttempt({
-        attempt_id,
-        payment_id,
-        attempt_index: 1,
-        processor_id: chosen.processor_id,
-        account_id: chosen.account_id,
-        provider_operation_key,
-        provider_reference: null,
-        status: "intent_recorded",
-        raw_code: null,
-        normalized_reason: null,
-        failure_class: null,
-        latency_ms: null,
-        estimated_fee_minor: chosen.fee.success_fee_minor,
-        fee_currency: chosen.fee.currency,
-        fee_breakdown: {
-          success: chosen.fee.success_components,
-          failed: chosen.fee.failed_components,
-          failed_fee_minor: chosen.fee.failed_fee_minor,
-        },
-        pricing_version: chosen.fee.pricing_version,
-        actual_fee_minor: null,
-        created_at: now(),
-        updated_at: now(),
-      });
-      await deps.store.insertRoutingDecision({
-        ...decision,
-        attempt_id,
-        selected_processor: chosen.processor_id,
-      });
-
-      const authorizing = await move(
-        scope,
-        base,
-        "route_selected",
-        "api",
-        ctx,
-        {
-          processor: chosen.processor_id,
-          decision_id: decision.decision_id,
-          policy_version: POLICY_VERSION,
-        },
-        { processor_id: chosen.processor_id, active_attempt_id: attempt_id },
-      );
-      if (!authorizing) throw new Error("payment changed concurrently during creation");
-      let result: AuthorizationResult;
-      try {
-        result = await processorFor(chosen.processor_id).authorize({
-          provider_operation_key,
-          merchant_reference: payment_id,
-          attempt_id,
-          amount_minor: body.amount_minor,
-          currency: body.currency,
-          credential: {
-            credential_id: credential.credential_id,
-            token_type: credential.token_type,
-            token_provider: credential.token_provider,
-            card_network: credential.card_network,
-            issuer_country: credential.issuer_country,
-            funding_type: credential.funding_type,
-          },
-          capture_method: "manual",
-        });
-      } catch {
-        // We cannot know whether the provider executed: unknown, never failure.
-        result = {
-          outcome: "unknown",
-          provider_reference: null,
-          error: "connection_reset",
-          normalized_reason: "unknown_outcome",
-          latency_ms: 0,
+          capture_method: body.capture_method,
+          status: "routing",
+          processor_id: null,
+          active_attempt_id: null,
+          failure_reason: null,
+          amount_captured_minor: 0,
+          policy_version: policy.policy_id,
+          created_at: created,
+          updated_at: created,
         };
-      }
-
-      const { attemptStatus, evt, failure_reason } = interpretAuthorization(result);
-      await deps.store.updateAttempt(
-        attempt_id,
-        {
-          status: attemptStatus,
-          provider_reference: result.provider_reference,
-          raw_code: "raw_code" in result ? result.raw_code : null,
-          normalized_reason: "normalized_reason" in result ? result.normalized_reason : null,
-          failure_class: result.outcome === "declined" ? result.failure_class : null,
-          latency_ms: result.latency_ms,
-        },
-        now(),
-      );
-      const final = await move(
-        scope,
-        authorizing,
-        evt,
-        "provider_result",
-        ctx,
-        {
-          outcome: result.outcome,
-          attempt_id,
-        },
-        failure_reason ? { failure_reason } : {},
-      );
-      if (!final) throw new Error("payment changed concurrently during authorization");
-
-      const resource: Record<string, unknown> = paymentResource(final);
-      if (result.outcome === "requires_action") resource.next_action = result.next_action;
-      return { status: final.status === "unknown" ? 202 : 201, body: resource, payment_id };
-    });
+        try {
+          await deps.store.insertPayment(
+            base,
+            {
+              ...event("created", "api", ctx, {
+                order_id: body.order_id,
+                strategy: policy.strategy,
+              }),
+              payment_id,
+              previous_status: null,
+              new_status: "routing",
+            },
+            operationId,
+          );
+        } catch (e) {
+          if (e instanceof DuplicateOrderError) {
+            await guard(scope, "duplicate_order", null, "payment.create", {
+              order_id: body.order_id,
+            });
+            throw new ApiError(409, "duplicate_order", "This order_id already has a payment");
+          }
+          throw e;
+        }
+        const final = await routeAttempt(
+          { scope, ctx, source: "api", operationId, policy, credential },
+          base,
+          1,
+          null,
+        );
+        return createResult(scope, final);
+      },
+    );
   }
 
-  // ---------------------------------------------------------------- GET /payments/{id}
+  // ---------------------------------------------------------------- verification
   /** Resolve in-flight states from authoritative provider status (lazy verification). */
-  async function verify(scope: Scope, p: PaymentRow): Promise<PaymentRow> {
+  async function verify(
+    scope: Scope,
+    p: PaymentRow,
+    source: PaymentEventRow["source"] = "status_verification",
+  ): Promise<PaymentRow> {
     if (!p.processor_id || !p.active_attempt_id) return p;
     if (!["unknown", "capture_pending", "cancel_pending"].includes(p.status)) return p;
-    const attempts = await deps.store.listAttempts(scope, p.payment_id);
-    const attempt = attempts.find((a) => a.attempt_id === p.active_attempt_id);
+    const attempt = (await deps.store.listAttempts(scope, p.payment_id)).find(
+      (a) => a.attempt_id === p.active_attempt_id,
+    );
     if (!attempt) return p;
     let status;
     try {
@@ -635,16 +980,55 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
     if (p.status === "unknown") {
       const resolved = resolveFromStatus(status) as AttemptStatus | null;
       if (!resolved) return p;
+      const technical = status.status === "failed";
+      const normalized: NormalizedReason | null =
+        resolved === "authorized"
+          ? "approved"
+          : resolved === "confirmed_failure" && technical
+            ? "confirmed_technical_failure"
+            : null;
       await deps.store.updateAttempt(
         attempt.attempt_id,
         {
           status: resolved,
           provider_reference: status.provider_reference,
           raw_code: status.raw_code,
-          ...(resolved === "authorized" ? { normalized_reason: "approved" as const } : {}),
+          normalized_reason: normalized,
         },
         now(),
       );
+      await deps.store.resolveUnresolvedFor(
+        scope,
+        p.payment_id,
+        `provider_status_${status.status}`,
+        now(),
+      );
+      if (resolved === "confirmed_failure") {
+        const policy = await policyOf(scope, p);
+        const rd = retryDecision({
+          attempt_status: "confirmed_failure",
+          normalized_reason: normalized,
+          attempts_made: attempt.attempt_index,
+          retry_budget: policy.retry_budget,
+        });
+        if (rd.allowed && attempt.attempt_index === 1) {
+          const credential = await deps.store.getCredential(scope, p.credential_id);
+          if (credential) {
+            // The original provider CONFIRMED no authorization; only now may another route be tried.
+            return routeAttempt(
+              { scope, ctx: null, source, operationId: null, policy, credential },
+              p,
+              2,
+              {
+                failed_attempt_id: attempt.attempt_id,
+                failed_processor: attempt.processor_id,
+                failure_reason: "confirmed_by_status_lookup",
+                why: rd.why,
+              },
+            );
+          }
+        }
+      }
       const evt: PaymentEvent =
         resolved === "authorized"
           ? "auth_authorized"
@@ -656,7 +1040,7 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
           scope,
           p,
           evt,
-          "status_verification",
+          source,
           null,
           detail,
           evt === "auth_declined" ? { failure_reason: "confirmed_by_status_lookup" } : {},
@@ -664,14 +1048,16 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
       );
     }
     if (p.status === "capture_pending" && status.status === "captured") {
+      await deps.store.resolveUnresolvedFor(scope, p.payment_id, "provider_status_captured", now());
       return (
-        (await move(scope, p, "capture_succeeded", "status_verification", null, detail, {
+        (await move(scope, p, "capture_succeeded", source, null, detail, {
           amount_captured_minor: status.amount_captured_minor,
         })) ?? p
       );
     }
     if (p.status === "cancel_pending" && status.status === "voided") {
-      return (await move(scope, p, "cancel_succeeded", "status_verification", null, detail)) ?? p;
+      await deps.store.resolveUnresolvedFor(scope, p.payment_id, "provider_status_voided", now());
+      return (await move(scope, p, "cancel_succeeded", source, null, detail)) ?? p;
     }
     return p;
   }
@@ -696,10 +1082,12 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         routing_decisions: decisions.map((d) => ({
           id: d.decision_id,
           attempt_id: d.attempt_id,
+          attempt_context: d.attempt_context,
           strategy: d.strategy,
           selected_processor: d.selected_processor,
           tie_break_rule: d.tie_break_rule,
           selection_propensity: d.selection_propensity,
+          retry: d.retry,
           versions: {
             policy: d.policy_version,
             capabilities: d.registry_version,
@@ -713,6 +1101,93 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         })),
       },
       ctx,
+    );
+  }
+
+  // ---------------------------------------------------------------- POST /payments/{id}/authentication
+  async function authenticatePayment(req: Request, ctx: Ctx, id: string): Promise<Response> {
+    const scope = await authenticate(req);
+    const key = idempotencyKey(req);
+    const body = parseWith(AuthenticationBody, await readJson(req));
+    return once(
+      scope,
+      "payment.authenticate",
+      key,
+      { path: `POST /payments/${id}/authentication`, body },
+      ctx,
+      async (operationId) => {
+        const p = await loadPayment(scope, id);
+        if (p.status !== "requires_action") {
+          throw new ApiError(
+            409,
+            "invalid_state",
+            `Cannot authenticate a payment in status ${p.status}`,
+            false,
+            id,
+          );
+        }
+        const attempt = (await deps.store.listAttempts(scope, id)).find(
+          (a) => a.attempt_id === p.active_attempt_id,
+        );
+        if (!attempt?.authentication_id || !p.processor_id)
+          throw new ApiError(
+            409,
+            "invalid_state",
+            "No pending authentication for this payment",
+            false,
+            id,
+          );
+        if (!deps.customerAuthentication) {
+          throw new ApiError(
+            501,
+            "authentication_unavailable",
+            "Customer authentication is only simulated in this environment",
+            false,
+            id,
+          );
+        }
+        // Simulation-only: the customer completes the challenge with the issuer, outside RailIQ.
+        const outcome = deps.customerAuthentication(
+          p.processor_id,
+          attempt.authentication_id,
+          body.simulated_result === undefined ? undefined : body.simulated_result === "succeeded",
+        );
+        const credential = await deps.store.getCredential(scope, p.credential_id);
+        if (!credential) throw new Error("credential disappeared");
+        const resuming = await move(scope, p, "authentication_completed", "api", ctx, {
+          attempt_id: attempt.attempt_id,
+          customer_outcome: outcome,
+        });
+        if (!resuming) {
+          await guard(scope, "stale_transition_rejected", id, "payment.authenticate");
+          throw new ApiError(409, "invalid_state", "Payment changed concurrently", true, id);
+        }
+        const policy = await policyOf(scope, p);
+        // Resume on the SAME provider and attempt; no failover after authentication.
+        const final = await sendAndApply(
+          {
+            scope,
+            ctx,
+            source: "api",
+            operationId,
+            policy: { ...policy, retry_budget: 0 },
+            credential,
+          },
+          resuming,
+          attempt,
+          {
+            authentication_id: attempt.authentication_id,
+          },
+        );
+        return {
+          status: final.status === "unknown" ? 202 : 200,
+          body: {
+            ...paymentResource(final),
+            operation: { type: "authentication", customer_outcome: outcome },
+          },
+          payment_id: id,
+        };
+      },
     );
   }
 
@@ -758,8 +1233,10 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         const pending = await move(scope, p, "capture_started", "api", ctx, {
           operation_id: operationId,
         });
-        if (!pending)
+        if (!pending) {
+          await guard(scope, "stale_transition_rejected", id, "payment.capture");
           throw new ApiError(409, "invalid_state", "Payment changed concurrently", true, id);
+        }
         const attempt = (await deps.store.listAttempts(scope, id)).find(
           (a) => a.attempt_id === p.active_attempt_id,
         );
@@ -813,6 +1290,8 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
                 })
               : pending; // unknown: stay capture_pending until verified
         if (!final) throw new Error("payment changed concurrently during capture");
+        if (r.outcome === "unknown")
+          await enqueue(scope, id, "verify_capture", "capture_outcome_unknown");
         return {
           status: r.outcome === "unknown" ? 202 : 200,
           body: {
@@ -863,8 +1342,10 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         const pending = await move(scope, p, "cancel_started", "api", ctx, {
           operation_id: operationId,
         });
-        if (!pending)
+        if (!pending) {
+          await guard(scope, "stale_transition_rejected", id, "payment.cancel");
           throw new ApiError(409, "invalid_state", "Payment changed concurrently", true, id);
+        }
         const attempt = (await deps.store.listAttempts(scope, id)).find(
           (a) => a.attempt_id === p.active_attempt_id,
         );
@@ -887,6 +1368,8 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
                 })
               : pending;
         if (!final) throw new Error("payment changed concurrently during cancel");
+        if (r.outcome === "unknown")
+          await enqueue(scope, id, "verify_cancel", "cancel_outcome_unknown");
         return {
           status: r.outcome === "unknown" ? 202 : 200,
           body: {
@@ -903,17 +1386,170 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
     );
   }
 
+  // ---------------------------------------------------------------- recovery (system job)
+  const SYS: Ctx = { request_id: "req_recovery", correlation_id: null };
+
+  async function recoverOperation(op: OperationRow): Promise<"recovered" | "released"> {
+    const scope: Scope = { merchant_id: op.merchant_id, environment: op.environment };
+    if (!op.payment_id) {
+      // Nothing was created: the key can safely be retried by the merchant.
+      await deps.store.releaseOperation(op.operation_id);
+      return "released";
+    }
+    let p = await loadPayment(scope, op.payment_id);
+    let response: { status: number; body: unknown };
+    if (op.operation_type === "payment.create" || op.operation_type === "payment.authenticate") {
+      const credential = await deps.store.getCredential(scope, p.credential_id);
+      if (!credential) throw new Error(`credential missing for ${p.payment_id}`);
+      const policy = await policyOf(scope, p);
+      const f: Flow = {
+        scope,
+        ctx: null,
+        source: "recovery",
+        operationId: op.operation_id,
+        policy,
+        credential,
+      };
+      const attempts = await deps.store.listAttempts(scope, p.payment_id);
+      if (p.status === "routing" && attempts.length === 0) {
+        p = await routeAttempt(f, p, 1, null); // crashed before any intent: route now
+      } else if (p.status === "routing" || p.status === "authorizing") {
+        const attempt =
+          attempts.find((a) => a.attempt_id === p.active_attempt_id) ?? attempts.at(-1)!;
+        if (p.status === "routing") {
+          p = (await move(
+            scope,
+            p,
+            "route_selected",
+            "recovery",
+            null,
+            { processor: attempt.processor_id, recovered: true },
+            { processor_id: attempt.processor_id, active_attempt_id: attempt.attempt_id },
+          ))!;
+        }
+        // Re-send with the SAME provider operation key: the provider's idempotency returns the
+        // original result if it executed, or executes it once if the request never arrived.
+        const resume =
+          op.operation_type === "payment.authenticate" && attempt.authentication_id
+            ? { authentication_id: attempt.authentication_id }
+            : undefined;
+        p = await sendAndApply(
+          op.operation_type === "payment.authenticate"
+            ? { ...f, policy: { ...policy, retry_budget: 0 } }
+            : f,
+          p,
+          attempt,
+          resume,
+        );
+      }
+      if (op.operation_type === "payment.create") {
+        try {
+          response = await createResult(scope, p);
+        } catch (e) {
+          if (!(e instanceof ApiError)) throw e;
+          response = { status: e.status, body: errorBody(e, SYS) };
+        }
+      } else {
+        response = {
+          status: p.status === "unknown" ? 202 : 200,
+          body: { ...paymentResource(p), operation: { type: "authentication", recovered: true } },
+        };
+      }
+    } else {
+      // Capture / cancel: never re-decided here; in-flight states are verified via the queue.
+      if (p.status === "capture_pending")
+        await enqueue(scope, p.payment_id, "verify_capture", "recovered_after_crash");
+      if (p.status === "cancel_pending")
+        await enqueue(scope, p.payment_id, "verify_cancel", "recovered_after_crash");
+      const pendingState = p.status === "capture_pending" || p.status === "cancel_pending";
+      response = {
+        status: pendingState ? 202 : 200,
+        body: {
+          ...paymentResource(p),
+          operation: {
+            type: op.operation_type === "payment.capture" ? "capture" : "cancel",
+            outcome: pendingState ? "unknown" : "recovered",
+          },
+        },
+      };
+    }
+    await deps.store.completeOperation(op.operation_id, {
+      response_status: response.status,
+      response_body: response.body,
+      payment_id: p.payment_id,
+    });
+    return "recovered";
+  }
+
+  async function recover(opts: { limit?: number } = {}): Promise<RecoverySummary> {
+    const limit = opts.limit ?? 100;
+    const s: RecoverySummary = {
+      expired_operations: 0,
+      recovered: 0,
+      released: 0,
+      unresolved_checked: 0,
+      resolved: 0,
+      rescheduled: 0,
+      exhausted: 0,
+    };
+    for (const op of await deps.store.listExpiredOperations(now(), limit)) {
+      s.expired_operations++;
+      if (!(await deps.store.takeOverLease(op.operation_id, owner, now(), later(leaseMs))))
+        continue;
+      const r = await recoverOperation({ ...op, lease_owner: owner });
+      s[r]++;
+    }
+    for (const item of await deps.store.listDueUnresolved(now(), limit)) {
+      s.unresolved_checked++;
+      const scope: Scope = { merchant_id: item.merchant_id, environment: item.environment };
+      const p = await deps.store.getPayment(scope, item.payment_id);
+      const after = p ? await verify(scope, p, "recovery") : null;
+      const stillOpen =
+        after && ["unknown", "capture_pending", "cancel_pending"].includes(after.status);
+      if (!stillOpen) {
+        await deps.store.updateUnresolved(
+          item.item_id,
+          {
+            status: "resolved",
+            checks: item.checks + 1,
+            resolution: after ? `status_${after.status}` : "payment_missing",
+          },
+          now(),
+        );
+        s.resolved++;
+      } else if (item.checks + 1 >= item.max_checks) {
+        // Bounded: stop polling and leave it for manual review. Never guessed as failed.
+        await deps.store.updateUnresolved(
+          item.item_id,
+          { status: "exhausted", checks: item.checks + 1, resolution: "manual_review_required" },
+          now(),
+        );
+        s.exhausted++;
+      } else {
+        const delay = Math.min(queueCfg.baseDelayMs * 2 ** (item.checks + 1), queueCfg.maxDelayMs);
+        await deps.store.updateUnresolved(
+          item.item_id,
+          { checks: item.checks + 1, next_check_at: later(delay) },
+          now(),
+        );
+        s.rescheduled++;
+      }
+    }
+    return s;
+  }
+
   // ---------------------------------------------------------------- router
-  return async function handle(req: Request): Promise<Response> {
+  async function handle(req: Request): Promise<Response> {
     const ctx: Ctx = {
       request_id: newId("req"),
       correlation_id: sanitizeCorrelation(req.headers.get("x-correlation-id")),
     };
     try {
       const path = new URL(req.url).pathname.replace(/\/+$/, "");
-      const m = /^\/api\/v1\/payments(?:\/([A-Za-z0-9_]+)(?:\/(attempts|capture|cancel))?)?$/.exec(
-        path,
-      );
+      const m =
+        /^\/api\/v1\/payments(?:\/([A-Za-z0-9_]+)(?:\/(attempts|capture|cancel|authentication))?)?$/.exec(
+          path,
+        );
       if (!m) throw new ApiError(404, "route_not_found", "No such endpoint");
       const [, id, sub] = m;
       if (!id) {
@@ -926,10 +1562,13 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         if (req.method === "POST") return await capturePayment(req, ctx, id);
       } else if (sub === "cancel") {
         if (req.method === "POST") return await cancelPayment(req, ctx, id);
+      } else if (sub === "authentication") {
+        if (req.method === "POST") return await authenticatePayment(req, ctx, id);
       }
       throw new ApiError(405, "method_not_allowed", `${req.method} not allowed here`);
     } catch (e) {
       if (e instanceof ApiError) return respond(e.status, errorBody(e, ctx), ctx);
+      if (e instanceof SimulatedCrash) throw e; // tests: the "process" dies here
       // Never leak internals; the request id links to server logs.
       console.error(
         JSON.stringify({
@@ -944,7 +1583,14 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         ctx,
       );
     }
-  };
+  }
+
+  return { handle, recover };
+}
+
+/** Next.js / test entry point: the HTTP handler only. */
+export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Response> {
+  return createPaymentService(deps).handle;
 }
 
 function sanitizeCorrelation(v: string | null): string | null {

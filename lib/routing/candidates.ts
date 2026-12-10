@@ -7,6 +7,12 @@ import {
   type ApprovalEstimate,
   type EstimatorModel,
 } from "../estimation/hierarchical.ts";
+import {
+  emptyLatencyModel,
+  predictLatency,
+  type LatencyEstimate,
+  type LatencyModel,
+} from "../estimation/latency.ts";
 import type { ProviderId } from "../payments/types.ts";
 import { resolveAgreement, type PricingBook } from "../pricing/agreements.ts";
 import { estimateFee, expectedContribution, type FeeEstimate } from "../pricing/fees.ts";
@@ -14,27 +20,42 @@ import type { CredentialRow } from "../store/types.ts";
 
 /**
  * Routing evaluation (spec §12 steps 1–3): eligibility first, then — for eligible candidates
- * only — predicted approval with evidence, fee breakdown and expected contribution.
- * Nothing here calls a provider. Strategy selection is separate (M3/M4: static preference;
- * M5: the five strategies).
+ * only — predicted approval and latency with evidence, fee breakdown and expected
+ * contribution. Nothing here calls a provider; strategies live in strategies.ts.
+ *
+ * Retry evaluation (M5) passes `exclude` (routes already tried). Its expected contribution
+ * counts only the incremental opportunity: the first attempt's fee is sunk and not repeated.
  */
 export interface Candidate {
   processor_id: ProviderId;
   account_id: string;
   estimate: ApprovalEstimate;
+  latency: LatencyEstimate;
   fee: FeeEstimate;
   expected_contribution_minor: number;
   expected_contribution_reporting_minor: number;
   gross_margin_minor: number;
 }
 
+export type RouteExclusion =
+  | Exclusion
+  | {
+      processor_id: ProviderId;
+      account_id: string;
+      reason: "no_pricing_agreement" | "already_attempted";
+    };
+
 export interface RoutingEvaluation {
   candidates: Candidate[];
-  excluded: Array<
-    Exclusion | { processor_id: ProviderId; account_id: string; reason: "no_pricing_agreement" }
-  >;
+  excluded: RouteExclusion[];
   amount_usd_minor: number;
-  versions: { registry: string; pricing_book: string; model: string; fx_snapshot: string };
+  versions: {
+    registry: string;
+    pricing_book: string;
+    model: string;
+    latency_model: string;
+    fx_snapshot: string;
+  };
   margin_bps: number;
 }
 
@@ -43,6 +64,8 @@ export interface EvaluationDeps {
   pricing: PricingBook;
   fx: FxSnapshot;
   model: EstimatorModel;
+  /** Latency medians for the lowest_latency objective; defaults to a documented constant. */
+  latency?: LatencyModel;
   healthAllows?: (p: ProviderId) => boolean;
 }
 
@@ -55,6 +78,8 @@ export function evaluateRoutes(
     credential: CredentialRow;
     allowed: ProviderId[];
     margin_bps: number;
+    /** Processors already tried for this payment. */
+    exclude?: ProviderId[];
   },
   deps: EvaluationDeps,
 ): RoutingEvaluation {
@@ -70,9 +95,18 @@ export function evaluateRoutes(
     },
     { registry: deps.registry, fx: deps.fx, healthAllows: deps.healthAllows },
   );
-  const excluded: RoutingEvaluation["excluded"] = [...elig.excluded];
+  const excluded: RouteExclusion[] = [...elig.excluded];
   const candidates: Candidate[] = [];
+  const latencyModel = deps.latency ?? emptyLatencyModel();
   for (const e of elig.eligible) {
+    if (input.exclude?.includes(e.processor_id)) {
+      excluded.push({
+        processor_id: e.processor_id,
+        account_id: e.account_id,
+        reason: "already_attempted",
+      });
+      continue;
+    }
     const agreement = resolveAgreement(deps.pricing, e.account_id, input.at);
     if (!agreement) {
       excluded.push({
@@ -106,6 +140,7 @@ export function evaluateRoutes(
       processor_id: e.processor_id,
       account_id: e.account_id,
       estimate,
+      latency: predictLatency(latencyModel, input.credential, e.processor_id),
       fee,
       expected_contribution_minor: c.expected_contribution_minor,
       expected_contribution_reporting_minor: convertSigned(
@@ -124,6 +159,7 @@ export function evaluateRoutes(
       registry: deps.registry.version,
       pricing_book: deps.pricing.book_version,
       model: deps.model.model_version,
+      latency_model: latencyModel.model_version,
       fx_snapshot: deps.fx.id,
     },
     margin_bps: input.margin_bps,
@@ -133,17 +169,4 @@ export function evaluateRoutes(
 function convertSigned(amount: number, from: CurrencyCode, fx: FxSnapshot): number {
   const v = convertMinor(Math.abs(amount), from, "USD", fx);
   return amount < 0 ? -v : v;
-}
-
-/** M3/M4 policy: first eligible candidate in the merchant's preference order. */
-export function selectStaticPreference(evaluation: RoutingEvaluation, preference: ProviderId[]) {
-  const ordered = [...evaluation.candidates].sort(
-    (a, b) => preference.indexOf(a.processor_id) - preference.indexOf(b.processor_id),
-  );
-  return {
-    strategy: "static_preference" as const,
-    selected: ordered[0] ?? null,
-    tie_break_rule: "merchant_preference_order",
-    selection_propensity: ordered.length ? 1 : 0,
-  };
 }

@@ -11,9 +11,15 @@ import { NOVACOMMERCE_V1, SYNTHETIC_FX_V1 } from "../lib/config/merchant.ts";
 import { CAPABILITY_REGISTRY_V1 } from "../lib/eligibility/registry.ts";
 import type { CurrencyCode } from "../lib/money/currency.ts";
 import { PRICING_BOOKS } from "../lib/pricing/agreements.ts";
-import { evaluateRoutes, selectStaticPreference } from "../lib/routing/candidates.ts";
+import { evaluateRoutes } from "../lib/routing/candidates.ts";
+import { selectRoute, STRATEGIES, type Strategy } from "../lib/routing/strategies.ts";
 import type { CredentialRow } from "../lib/store/types.ts";
-import { DEFAULT_MODEL_PATH, loadModelFile } from "../lib/estimation/model-file.ts";
+import {
+  DEFAULT_LATENCY_PATH,
+  DEFAULT_MODEL_PATH,
+  loadLatencyFile,
+  loadModelFile,
+} from "../lib/estimation/model-file.ts";
 import { localWorldPopulation } from "../simulator/runtime/local-world.ts";
 
 const { values } = parseArgs({
@@ -23,6 +29,7 @@ const { values } = parseArgs({
     currency: { type: "string" },
     at: { type: "string", default: "2026-11-05T10:00:00.000Z" },
     book: { type: "string", default: "v1" },
+    strategy: { type: "string", default: "expected_contribution" },
   },
 });
 if (!values.credential || !values.amount || !values.currency) {
@@ -31,6 +38,8 @@ if (!values.credential || !values.amount || !values.currency) {
   );
   process.exit(2);
 }
+if (!STRATEGIES.includes(values.strategy as Strategy))
+  throw new Error(`--strategy must be one of ${STRATEGIES.join(", ")}`);
 const book = PRICING_BOOKS[values.book as keyof typeof PRICING_BOOKS];
 if (!book) throw new Error(`unknown pricing book ${values.book}`);
 const amount = Number(values.amount);
@@ -53,6 +62,7 @@ const credential: CredentialRow = {
   supports_authentication: c.supports_authentication,
 };
 const model = loadModelFile(DEFAULT_MODEL_PATH, NOVACOMMERCE_V1.no_history_approval_probability!);
+const latency = loadLatencyFile(DEFAULT_LATENCY_PATH);
 const e = evaluateRoutes(
   {
     merchant_id: NOVACOMMERCE_V1.merchant_id,
@@ -63,9 +73,13 @@ const e = evaluateRoutes(
     allowed: [...NOVACOMMERCE_V1.processor_preference],
     margin_bps: NOVACOMMERCE_V1.contribution_margin_bps,
   },
-  { registry: CAPABILITY_REGISTRY_V1, pricing: book, fx: SYNTHETIC_FX_V1, model },
+  { registry: CAPABILITY_REGISTRY_V1, pricing: book, fx: SYNTHETIC_FX_V1, model, latency },
 );
-const sel = selectStaticPreference(e, [...NOVACOMMERCE_V1.processor_preference]);
+const pref = [...NOVACOMMERCE_V1.processor_preference];
+const sel = selectRoute(e, values.strategy as Strategy, {
+  preference: pref,
+  payment_id: "pay_score_cli",
+});
 const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
 console.log(
   `Payment: ${amount} ${values.currency} minor units · ${c.card_network} ${c.funding_type} · issuer ${c.issuer_id} (${c.issuer_country}) · token ${c.token_type} · at ${values.at}`,
@@ -84,14 +98,15 @@ for (const k of e.candidates) {
     `  ✓ ${k.processor_id}: p=${pct(ev.probability)} [90% ${pct(ev.interval_90[0])}–${pct(ev.interval_90[1])}] from ${ev.successes}/${ev.trials} at ${ev.fallback_level}` +
       ` · fee ${k.fee.success_fee_minor} (${k.fee.success_components.map((f) => `${f.name} ${f.amount_minor}`).join(" + ")})` +
       (k.fee.failed_fee_minor ? ` · failed fee ${k.fee.failed_fee_minor}` : "") +
-      ` · E[contribution] ${k.expected_contribution_minor} ${k.fee.currency} minor`,
+      ` · E[contribution] ${k.expected_contribution_minor} ${k.fee.currency} minor` +
+      ` · p50 latency ${k.latency.p50_ms} ms (${k.latency.fallback_level}, n=${k.latency.n})`,
   );
 }
 console.log(
-  `Selected (static preference, M4): ${sel.selected?.processor_id ?? "none — no eligible route"}`,
+  `Strategy ${sel.strategy}: selected ${sel.selected?.processor_id ?? "none — no eligible route"} · ranking ${sel.ranking.join(" > ") || "—"} · decided by ${sel.tie_break_rule} · propensity ${sel.selection_propensity}`,
 );
-const best = [...e.candidates].sort(
-  (a, b) => b.expected_contribution_minor - a.expected_contribution_minor,
-)[0];
-if (best)
-  console.log(`Highest expected contribution (informational; M5 strategy): ${best.processor_id}`);
+for (const st of STRATEGIES) {
+  if (st === sel.strategy) continue;
+  const o = selectRoute(e, st, { preference: pref, payment_id: "pay_score_cli" });
+  console.log(`  (${st}: ${o.selected?.processor_id ?? "none"}, ${o.tie_break_rule})`);
+}

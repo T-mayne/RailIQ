@@ -10,6 +10,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { NOVACOMMERCE_V1 } from "../lib/config/merchant.ts";
 import { trainEstimator, tuneEstimator } from "../lib/estimation/hierarchical.ts";
+import { trainLatency } from "../lib/estimation/latency.ts";
 import type { RoutingObservation } from "../lib/estimation/observations.ts";
 
 export const TRAINING = {
@@ -41,6 +42,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   );
   writeFileSync("data/generated/bootstrap/tuning.json", JSON.stringify(tuning, null, 2) + "\n");
   writeFileSync("data/generated/bootstrap/model.json", JSON.stringify(model) + "\n");
+  const latency = trainLatency(obs, TRAINING.as_of);
+  writeFileSync(
+    "data/generated/bootstrap/latency-model.json",
+    JSON.stringify(latency, null, 2) + "\n",
+  );
   console.log(
     JSON.stringify(
       {

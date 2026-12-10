@@ -123,6 +123,72 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
     );
   });
 
+  it("M5: at most two attempts per payment (one V1 retry)", async () => {
+    await rejects(
+      sql`insert into payment_attempts (attempt_id, payment_id, attempt_index, processor_id,
+            provider_operation_key, status, account_id, estimated_fee_minor, fee_currency,
+            fee_breakdown, pricing_version, created_at, updated_at)
+          values ('att_third', 'pay_db_cap', 3, 'psp_c', 'pay_db_cap:auth:3', 'confirmed_failure',
+            'acct_nova_psp_c', 250, 'USD', '{}', 'test', now(), now())`,
+      /payment_attempts_max_two/,
+    );
+  });
+
+  it("M5: policies are immutable, forward-only, never deleted, one active per scope", async () => {
+    const active = "pol_merchant_nova_simulation_v1";
+    await rejects(
+      sql`update routing_policies set retry_budget = 1 where policy_id = ${active}`,
+      /content is immutable/,
+    );
+    await rejects(
+      sql`update routing_policies set status = 'draft' where policy_id = ${active}`,
+      /invalid policy lifecycle/,
+    );
+    await rejects(sql`delete from routing_policies where policy_id = ${active}`, /never deleted/);
+    await rejects(
+      sql`insert into routing_policies (policy_id, merchant_id, environment, version, status, strategy,
+            margin_bps, allowed_processors, retry_budget, created_by, created_at, activated_by, activated_at)
+          values ('pol_merchant_nova_simulation_v9', 'merchant_nova', 'simulation', 9, 'active',
+            'least_cost', 3000, array['psp_a'], 0, 't', now(), 't', now())`,
+      /routing_policies_one_active_idx/,
+    );
+    await rejects(
+      sql`insert into routing_policies (policy_id, merchant_id, environment, version, status, strategy,
+            margin_bps, allowed_processors, retry_budget, created_by, created_at)
+          values ('pol_merchant_nova_simulation_v8', 'merchant_nova', 'simulation', 8, 'draft',
+            'least_cost', 3000, array['psp_a'], 2, 't', now())`,
+      /retry_budget_check/,
+    );
+    await rejects(
+      sql`insert into routing_policies (policy_id, merchant_id, environment, version, status, strategy,
+            margin_bps, allowed_processors, retry_budget, created_by, created_at)
+          values ('pol_merchant_nova_simulation_v7', 'merchant_nova', 'simulation', 7, 'draft',
+            'least_cost', 3000, array['psp_z'], 0, 't', now())`,
+      /allowed_processors_check/,
+    );
+  });
+
+  it("M5: guard events are append-only; one open unresolved item per payment and kind", async () => {
+    await sql`insert into idempotency_guard_events (event_id, merchant_id, environment, kind, occurred_at)
+      values ('grd_schema', 'merchant_nova', 'simulation', 'idempotent_replay', now())`;
+    await rejects(
+      sql`delete from idempotency_guard_events where event_id = 'grd_schema'`,
+      /append-only/,
+    );
+    const row = (
+      id: string,
+    ) => sql`insert into unresolved_operations (item_id, merchant_id, environment,
+        payment_id, kind, reason, status, checks, max_checks, next_check_at, created_at, updated_at)
+      values (${id}, 'merchant_nova', 'simulation', 'pay_db_auth', 'verify_authorization', 'test',
+        'open', 0, 3, now(), now(), now())`;
+    await row("unr_schema1");
+    await rejects(row("unr_schema2"), /unresolved_one_open_idx/);
+    await rejects(
+      sql`update unresolved_operations set checks = 4 where item_id = 'unr_schema1'`,
+      /check/,
+    );
+  });
+
   it("captures can never exceed the authorized amount", async () => {
     await rejects(
       sql`insert into captures (capture_id, payment_id, attempt_id, provider_operation_key, amount_minor,
@@ -175,7 +241,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
              has_table_privilege('authenticated', c.oid, 'select') auth_select
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r'`;
-    expect(rows.length).toBe(16);
+    expect(rows.length).toBe(19);
     for (const r of rows)
       expect(r).toMatchObject({ relrowsecurity: true, anon_select: false, auth_select: false });
   });

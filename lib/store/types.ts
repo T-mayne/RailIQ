@@ -2,6 +2,7 @@ import type { NormalizedReason } from "../processors/contract.ts";
 import type { CurrencyCode } from "../money/currency.ts";
 import type { CardNetwork, CountryCode, ProviderId } from "../payments/types.ts";
 import type { PaymentEvent, PaymentStatus } from "../payments/state-machine.ts";
+import type { RoutingPolicyRow } from "../policies/policy.ts";
 
 /**
  * Persistence port for the merchant API (M3). Two implementations share one contract suite:
@@ -81,6 +82,10 @@ export interface AttemptRow {
   fee_breakdown: unknown;
   pricing_version: string;
   actual_fee_minor: number | null;
+  /** first_attempt, or the single V1 retry after a confirmed failure (M5). */
+  attempt_context: "first_attempt" | "retry";
+  /** Set when the provider asked for customer authentication (resume key, not a secret). */
+  authentication_id: string | null;
   raw_code: string | null;
   normalized_reason: NormalizedReason | null;
   failure_class: string | null;
@@ -98,6 +103,7 @@ export type AttemptPatch = Partial<
     | "normalized_reason"
     | "failure_class"
     | "latency_ms"
+    | "authentication_id"
   >
 >;
 
@@ -130,6 +136,9 @@ export interface RoutingDecisionRow {
   selection_propensity: number;
   candidates: unknown;
   excluded: unknown;
+  attempt_context: "first_attempt" | "retry";
+  /** For retries: the failed attempt and the retry-table reason that allowed it. */
+  retry: unknown;
   created_at: string;
 }
 
@@ -139,13 +148,14 @@ export interface PaymentEventRow {
   type: PaymentEvent | "created";
   previous_status: PaymentStatus | null;
   new_status: PaymentStatus;
-  source: "api" | "provider_result" | "status_verification";
+  source: "api" | "provider_result" | "status_verification" | "recovery";
   correlation_id: string | null;
   detail: Record<string, unknown>;
   occurred_at: string;
 }
 
-export type OperationType = "payment.create" | "payment.capture" | "payment.cancel";
+export type OperationType =
+  "payment.create" | "payment.capture" | "payment.cancel" | "payment.authenticate";
 
 export interface OperationRow extends Scope {
   operation_id: string;
@@ -156,8 +166,43 @@ export interface OperationRow extends Scope {
   payment_id: string | null;
   response_status: number | null;
   response_body: unknown;
+  /** Execution lease (M5): who is running this operation and until when. */
+  lease_owner: string | null;
+  lease_expires_at: string | null;
   created_at: string;
   completed_at: string | null;
+}
+
+/** Item in the unresolved-operations queue (M5): bounded re-verification with backoff. */
+export interface UnresolvedRow extends Scope {
+  item_id: string;
+  payment_id: string;
+  kind: "verify_authorization" | "verify_capture" | "verify_cancel";
+  reason: string;
+  status: "open" | "resolved" | "exhausted";
+  checks: number;
+  max_checks: number;
+  next_check_at: string;
+  resolution: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Duplicate-protection evidence (M5, IDEM-06). Append-only. */
+export type GuardEventKind =
+  | "idempotent_replay"
+  | "idempotency_in_progress"
+  | "idempotency_conflict"
+  | "duplicate_order"
+  | "failover_blocked_unknown"
+  | "stale_transition_rejected";
+export interface GuardEventRow extends Scope {
+  event_id: string;
+  kind: GuardEventKind;
+  payment_id: string | null;
+  operation_type: string | null;
+  detail: Record<string, unknown>;
+  occurred_at: string;
 }
 
 export type ClaimResult = { claimed: true } | { claimed: false; existing: OperationRow };
@@ -192,8 +237,54 @@ export interface PaymentStore {
     result: { response_status: number; response_body: unknown; payment_id: string | null },
   ): Promise<void>;
 
-  /** Insert a payment and its `created` event. Throws DuplicateOrderError on order reuse. */
-  insertPayment(row: PaymentRow, event: PaymentEventRow): Promise<void>;
+  /**
+   * Insert a payment and its `created` event, and link it to the creating operation, in one
+   * transaction. Throws DuplicateOrderError on order reuse.
+   */
+  insertPayment(row: PaymentRow, event: PaymentEventRow, operationId?: string): Promise<void>;
+  /** Extend this owner's lease; false if the lease was lost (taken over or completed). */
+  renewLease(operationId: string, owner: string, until: string): Promise<boolean>;
+  /** In-progress operations whose lease expired before `now` (system recovery; unscoped). */
+  listExpiredOperations(now: string, limit: number): Promise<OperationRow[]>;
+  /** CAS takeover of an expired lease. */
+  takeOverLease(operationId: string, owner: string, now: string, until: string): Promise<boolean>;
+  /** Delete an in-progress operation that never created anything (safe to retry the key). */
+  releaseOperation(operationId: string): Promise<void>;
+
+  insertPolicy(row: RoutingPolicyRow): Promise<void>;
+  getPolicy(scope: Scope, policyId: string): Promise<RoutingPolicyRow | null>;
+  getActivePolicy(scope: Scope): Promise<RoutingPolicyRow | null>;
+  listPolicies(scope: Scope): Promise<RoutingPolicyRow[]>;
+  /** Archive the active version and activate `policyId` atomically; audited. */
+  activatePolicy(
+    scope: Scope,
+    policyId: string,
+    actor: string,
+    at: string,
+  ): Promise<{ archived: string | null }>;
+
+  /** Open (or keep open) one queue item per payment + kind. */
+  enqueueUnresolved(row: UnresolvedRow): Promise<void>;
+  listDueUnresolved(now: string, limit: number): Promise<UnresolvedRow[]>;
+  updateUnresolved(
+    itemId: string,
+    patch: Partial<Pick<UnresolvedRow, "status" | "checks" | "next_check_at" | "resolution">>,
+    at: string,
+  ): Promise<void>;
+  resolveUnresolvedFor(
+    scope: Scope,
+    paymentId: string,
+    resolution: string,
+    at: string,
+  ): Promise<void>;
+  listUnresolved(scope: Scope): Promise<UnresolvedRow[]>;
+
+  recordGuardEvent(row: GuardEventRow): Promise<void>;
+  countGuardEvents(scope: Scope): Promise<Record<GuardEventKind, number>>;
+  /** Actual duplicate authorizations: payments with >1 authorized attempt, orders with >1 payment. */
+  countActualDuplicates(
+    scope: Scope,
+  ): Promise<{ payments_multi_authorized: number; orders_multi_payment: number }>;
   getPayment(scope: Scope, paymentId: string): Promise<PaymentRow | null>;
   /**
    * Compare-and-set: move the payment from `from` to `to` and append the event, atomically.
