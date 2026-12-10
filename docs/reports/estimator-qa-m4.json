@@ -1,0 +1,429 @@
+{
+  "generated_by": "scripts/estimator-qa.ts",
+  "evaluator_only": true,
+  "model_version": "hbb_04e94248072a",
+  "params": {
+    "prior_strength": 500,
+    "min_n": 1,
+    "merchant_fallback_probability": 0.9
+  },
+  "trained_as_of": "2026-11-01T00:00:00.000Z",
+  "training_observations": 27408,
+  "excluded_from_target": {
+    "requires_action": 1180,
+    "technical_failure": 84,
+    "unresolved": 4
+  },
+  "bootstrap": {
+    "observations": 28676,
+    "labels": {
+      "approved": 25627,
+      "requires_action": 1180,
+      "issuer_declined": 1781,
+      "technical_failure": 84,
+      "unresolved": 4
+    },
+    "sha256": "20c652f34894235aaf31d2eab5259b3c55b2b16d8eff9643e5eed7af1311c53c",
+    "all_three_eligible": {
+      "n": 20348,
+      "share": {
+        "psp_c": 0.3333,
+        "psp_b": 0.3333,
+        "psp_a": 0.3333
+      }
+    }
+  },
+  "tuning": {
+    "best": {
+      "prior_strength": 500,
+      "min_n": 1,
+      "log_loss": 0.2111439232786508,
+      "n": 6133
+    },
+    "grid_size": 48
+  },
+  "november_candidate_scores": 244922,
+  "fallback_levels_used": {
+    "issuer": 244746,
+    "country_network": 176
+  },
+  "mean_abs_error_pp": {
+    "model": 1.2271,
+    "naive_psp_rate": 1.992
+  },
+  "top_choice_matches_hidden_best": {
+    "agree": 59494,
+    "total": 81373,
+    "rate": 0.7311
+  },
+  "segments": [
+    {
+      "segment": "BR:amex:psp_a",
+      "n": 170,
+      "predicted": 0.9262,
+      "hidden_target": 0.9302,
+      "naive_psp_rate": 0.9383,
+      "error_pp": -0.4057
+    },
+    {
+      "segment": "BR:amex:psp_b",
+      "n": 170,
+      "predicted": 0.9364,
+      "hidden_target": 0.9186,
+      "naive_psp_rate": 0.9352,
+      "error_pp": 1.7842
+    },
+    {
+      "segment": "BR:mastercard:psp_a",
+      "n": 5367,
+      "predicted": 0.9175,
+      "hidden_target": 0.8936,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 2.392
+    },
+    {
+      "segment": "BR:mastercard:psp_b",
+      "n": 5387,
+      "predicted": 0.9381,
+      "hidden_target": 0.9411,
+      "naive_psp_rate": 0.9352,
+      "error_pp": -0.3006
+    },
+    {
+      "segment": "BR:mastercard:psp_c",
+      "n": 1622,
+      "predicted": 0.9308,
+      "hidden_target": 0.9034,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 2.7359
+    },
+    {
+      "segment": "BR:visa:psp_a",
+      "n": 3676,
+      "predicted": 0.9313,
+      "hidden_target": 0.9336,
+      "naive_psp_rate": 0.9383,
+      "error_pp": -0.2306
+    },
+    {
+      "segment": "BR:visa:psp_b",
+      "n": 3646,
+      "predicted": 0.9234,
+      "hidden_target": 0.921,
+      "naive_psp_rate": 0.9352,
+      "error_pp": 0.2357
+    },
+    {
+      "segment": "BR:visa:psp_c",
+      "n": 1092,
+      "predicted": 0.9272,
+      "hidden_target": 0.9135,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 1.3668
+    },
+    {
+      "segment": "DE:amex:psp_a",
+      "n": 461,
+      "predicted": 0.9252,
+      "hidden_target": 0.9193,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 0.5871
+    },
+    {
+      "segment": "DE:amex:psp_b",
+      "n": 451,
+      "predicted": 0.9372,
+      "hidden_target": 0.9314,
+      "naive_psp_rate": 0.9352,
+      "error_pp": 0.5753
+    },
+    {
+      "segment": "DE:mastercard:psp_a",
+      "n": 6772,
+      "predicted": 0.933,
+      "hidden_target": 0.9206,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 1.2425
+    },
+    {
+      "segment": "DE:mastercard:psp_b",
+      "n": 6767,
+      "predicted": 0.9243,
+      "hidden_target": 0.9332,
+      "naive_psp_rate": 0.9352,
+      "error_pp": -0.8849
+    },
+    {
+      "segment": "DE:mastercard:psp_c",
+      "n": 6722,
+      "predicted": 0.9364,
+      "hidden_target": 0.9185,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 1.784
+    },
+    {
+      "segment": "DE:visa:psp_a",
+      "n": 6593,
+      "predicted": 0.908,
+      "hidden_target": 0.9007,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 0.7265
+    },
+    {
+      "segment": "DE:visa:psp_b",
+      "n": 6583,
+      "predicted": 0.9561,
+      "hidden_target": 0.9635,
+      "naive_psp_rate": 0.9352,
+      "error_pp": -0.7376
+    },
+    {
+      "segment": "DE:visa:psp_c",
+      "n": 6501,
+      "predicted": 0.9361,
+      "hidden_target": 0.9291,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 0.7033
+    },
+    {
+      "segment": "GB:amex:psp_a",
+      "n": 944,
+      "predicted": 0.9264,
+      "hidden_target": 0.9359,
+      "naive_psp_rate": 0.9383,
+      "error_pp": -0.9485
+    },
+    {
+      "segment": "GB:amex:psp_b",
+      "n": 964,
+      "predicted": 0.9277,
+      "hidden_target": 0.9295,
+      "naive_psp_rate": 0.9352,
+      "error_pp": -0.1799
+    },
+    {
+      "segment": "GB:mastercard:psp_a",
+      "n": 9252,
+      "predicted": 0.9305,
+      "hidden_target": 0.9268,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 0.3678
+    },
+    {
+      "segment": "GB:mastercard:psp_b",
+      "n": 9296,
+      "predicted": 0.9596,
+      "hidden_target": 0.9707,
+      "naive_psp_rate": 0.9352,
+      "error_pp": -1.1122
+    },
+    {
+      "segment": "GB:mastercard:psp_c",
+      "n": 9175,
+      "predicted": 0.908,
+      "hidden_target": 0.9075,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 0.0487
+    },
+    {
+      "segment": "GB:visa:psp_a",
+      "n": 8308,
+      "predicted": 0.9322,
+      "hidden_target": 0.9367,
+      "naive_psp_rate": 0.9383,
+      "error_pp": -0.4474
+    },
+    {
+      "segment": "GB:visa:psp_b",
+      "n": 8316,
+      "predicted": 0.9313,
+      "hidden_target": 0.9305,
+      "naive_psp_rate": 0.9352,
+      "error_pp": 0.0852
+    },
+    {
+      "segment": "GB:visa:psp_c",
+      "n": 8249,
+      "predicted": 0.931,
+      "hidden_target": 0.9175,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 1.3546
+    },
+    {
+      "segment": "GH:mastercard:psp_a",
+      "n": 1329,
+      "predicted": 0.9122,
+      "hidden_target": 0.9054,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 0.6785
+    },
+    {
+      "segment": "GH:mastercard:psp_b",
+      "n": 1308,
+      "predicted": 0.9186,
+      "hidden_target": 0.8997,
+      "naive_psp_rate": 0.9352,
+      "error_pp": 1.8876
+    },
+    {
+      "segment": "GH:mastercard:psp_c",
+      "n": 1311,
+      "predicted": 0.9361,
+      "hidden_target": 0.9331,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 0.3063
+    },
+    {
+      "segment": "GH:visa:psp_a",
+      "n": 1011,
+      "predicted": 0.9351,
+      "hidden_target": 0.9335,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 0.1558
+    },
+    {
+      "segment": "GH:visa:psp_b",
+      "n": 994,
+      "predicted": 0.9239,
+      "hidden_target": 0.9284,
+      "naive_psp_rate": 0.9352,
+      "error_pp": -0.4516
+    },
+    {
+      "segment": "GH:visa:psp_c",
+      "n": 983,
+      "predicted": 0.9269,
+      "hidden_target": 0.9112,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 1.567
+    },
+    {
+      "segment": "IN:amex:psp_a",
+      "n": 71,
+      "predicted": 0.92,
+      "hidden_target": 0.93,
+      "naive_psp_rate": 0.9383,
+      "error_pp": -1.0037
+    },
+    {
+      "segment": "IN:amex:psp_b",
+      "n": 189,
+      "predicted": 0.9308,
+      "hidden_target": 0.9177,
+      "naive_psp_rate": 0.9352,
+      "error_pp": 1.3122
+    },
+    {
+      "segment": "IN:mastercard:psp_a",
+      "n": 1474,
+      "predicted": 0.9129,
+      "hidden_target": 0.9301,
+      "naive_psp_rate": 0.9383,
+      "error_pp": -1.7168
+    },
+    {
+      "segment": "IN:mastercard:psp_b",
+      "n": 3579,
+      "predicted": 0.929,
+      "hidden_target": 0.9184,
+      "naive_psp_rate": 0.9352,
+      "error_pp": 1.0577
+    },
+    {
+      "segment": "IN:mastercard:psp_c",
+      "n": 1451,
+      "predicted": 0.92,
+      "hidden_target": 0.9134,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 0.6673
+    },
+    {
+      "segment": "IN:visa:psp_a",
+      "n": 2161,
+      "predicted": 0.9051,
+      "hidden_target": 0.8795,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 2.5623
+    },
+    {
+      "segment": "IN:visa:psp_b",
+      "n": 5446,
+      "predicted": 0.937,
+      "hidden_target": 0.9285,
+      "naive_psp_rate": 0.9352,
+      "error_pp": 0.8421
+    },
+    {
+      "segment": "IN:visa:psp_c",
+      "n": 2143,
+      "predicted": 0.8976,
+      "hidden_target": 0.8721,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 2.5501
+    },
+    {
+      "segment": "US:amex:psp_a",
+      "n": 5468,
+      "predicted": 0.9481,
+      "hidden_target": 0.945,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 0.3182
+    },
+    {
+      "segment": "US:amex:psp_b",
+      "n": 5549,
+      "predicted": 0.937,
+      "hidden_target": 0.9299,
+      "naive_psp_rate": 0.9352,
+      "error_pp": 0.7097
+    },
+    {
+      "segment": "US:mastercard:psp_a",
+      "n": 11356,
+      "predicted": 0.9516,
+      "hidden_target": 0.9455,
+      "naive_psp_rate": 0.9383,
+      "error_pp": 0.6074
+    },
+    {
+      "segment": "US:mastercard:psp_b",
+      "n": 11366,
+      "predicted": 0.926,
+      "hidden_target": 0.9301,
+      "naive_psp_rate": 0.9352,
+      "error_pp": -0.4097
+    },
+    {
+      "segment": "US:mastercard:psp_c",
+      "n": 11227,
+      "predicted": 0.9234,
+      "hidden_target": 0.9189,
+      "naive_psp_rate": 0.9304,
+      "error_pp": 0.452
+    },
+    {
+      "segment": "US:visa:psp_a",
+      "n": 20054,
+      "predicted": 0.9692,
+      "hidden_target": 0.9753,
+      "naive_psp_rate": 0.9383,
+      "error_pp": -0.6143
+    },
+    {
+      "segment": "US:visa:psp_b",
+      "n": 20095,
+      "predicted": 0.9385,
+      "hidden_target": 0.94,
+      "naive_psp_rate": 0.9352,
+      "error_pp": -0.1455
+    },
+    {
+      "segment": "US:visa:psp_c",
+      "n": 19873,
+      "predicted": 0.946,
+      "hidden_target": 0.9486,
+      "naive_psp_rate": 0.9304,
+      "error_pp": -0.2625
+    }
+  ]
+}

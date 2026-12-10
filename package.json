@@ -27,7 +27,11 @@
     "db:reset": "supabase db reset",
     "db:seed": "tsx scripts/db-seed.ts",
     "test:db": "tsx scripts/db-test-setup.ts && TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/railiq_test vitest run",
-    "smoke": "tsx scripts/api-smoke.ts"
+    "smoke": "tsx scripts/api-smoke.ts",
+    "bootstrap": "tsx scripts/bootstrap-observations.ts",
+    "train": "tsx scripts/train-estimator.ts",
+    "qa:estimator": "tsx scripts/estimator-qa.ts",
+    "score": "tsx scripts/score.ts"
   },
   "dependencies": {
     "next": "16.5.1",

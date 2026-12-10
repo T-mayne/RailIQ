@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { generateTestApiKey, hashApiKey, parseBearer } from "../../lib/api/keys.ts";
-import { staticRoute } from "../../lib/api/payments-api.ts";
 import { loadServerEnv } from "../../lib/config/env.ts";
-import { PROCESSOR_ACCOUNTS_V1 } from "../../lib/config/processor-accounts.ts";
+import { SYNTHETIC_FX_V1 } from "../../lib/config/merchant.ts";
+import { CAPABILITY_REGISTRY_V1 } from "../../lib/eligibility/registry.ts";
+import { emptyModel } from "../../lib/estimation/hierarchical.ts";
+import type { CurrencyCode } from "../../lib/money/currency.ts";
+import { PRICING_BOOK_V1 } from "../../lib/pricing/agreements.ts";
+import { evaluateRoutes, selectStaticPreference } from "../../lib/routing/candidates.ts";
 import type { CredentialRow } from "../../lib/store/types.ts";
 
 describe("test API keys", () => {
@@ -43,10 +47,11 @@ describe("server environment", () => {
   });
 });
 
-describe("static route (M3 policy)", () => {
+describe("routing evaluation + static selection (M4)", () => {
   const base: CredentialRow = {
     credential_id: "cred_1",
     customer_id: "cus_1",
+    issuer_id: "iss_us_a",
     issuer_country: "US",
     card_network: "visa",
     funding_type: "credit",
@@ -56,58 +61,83 @@ describe("static route (M3 policy)", () => {
     compatible_providers: ["psp_a", "psp_b", "psp_c"],
     supports_authentication: true,
   };
-  const all = () => true;
-  const pref = ["psp_a", "psp_b", "psp_c"] as const;
+  const deps = {
+    registry: CAPABILITY_REGISTRY_V1,
+    pricing: PRICING_BOOK_V1,
+    fx: SYNTHETIC_FX_V1,
+    model: emptyModel(0.9),
+  };
+  const evalFor = (c: CredentialRow, currency: CurrencyCode, amount_minor = 10_000) =>
+    evaluateRoutes(
+      {
+        merchant_id: "merchant_nova",
+        amount_minor,
+        currency,
+        at: "2026-11-05T10:00:00.000Z",
+        credential: c,
+        allowed: ["psp_a", "psp_b", "psp_c"],
+        margin_bps: 3000,
+      },
+      deps,
+    );
 
-  it("takes the first eligible processor in preference order and records exclusions", () => {
-    expect(staticRoute(base, "USD", [...pref], PROCESSOR_ACCOUNTS_V1, all)).toMatchObject({
-      ok: true,
-      processor: "psp_a",
-      excluded: [],
+  it("scores every eligible candidate (fee, p, contribution) and selects by preference", () => {
+    const e = evalFor(base, "USD");
+    expect(
+      e.candidates.map((c) => [
+        c.processor_id,
+        c.fee.success_fee_minor,
+        c.expected_contribution_minor,
+      ]),
+    ).toEqual([
+      ["psp_a", 320, 2412], // 0.9 × (3000 − 320) = 2412
+      ["psp_b", 280, 2448],
+      ["psp_c", 250, 2475], // 0.9 × 2750 − 0.1 × 5 = 2474.5 → 2475 (HALF_UP)
+    ]);
+    expect(e.candidates[0]!.estimate).toMatchObject({
+      fallback_level: "merchant_fallback",
+      trials: 0,
     });
-    const r = staticRoute(base, "INR", [...pref], PROCESSOR_ACCOUNTS_V1, all);
-    expect(r).toMatchObject({
-      ok: true,
-      processor: "psp_b",
-      excluded: [{ processor: "psp_a", reason: "currency_not_supported" }],
+    expect(e.versions).toMatchObject({
+      registry: "novacommerce.capabilities.v1",
+      pricing_book: "novacommerce.pricing.v1",
+    });
+    expect(selectStaticPreference(e, ["psp_a", "psp_b", "psp_c"])).toMatchObject({
+      selected: { processor_id: "psp_a" },
+      tie_break_rule: "merchant_preference_order",
+      selection_propensity: 1,
     });
   });
 
-  it("respects network, credential compatibility and PSP-token ownership", () => {
-    expect(
-      staticRoute({ ...base, card_network: "amex" }, "GBP", ["psp_c"], PROCESSOR_ACCOUNTS_V1, all),
-    ).toMatchObject({ ok: false, excluded: [{ reason: "network_not_supported" }] });
-    expect(
-      staticRoute(
-        { ...base, compatible_providers: ["psp_c"] },
-        "USD",
-        [...pref],
-        PROCESSOR_ACCOUNTS_V1,
-        all,
-      ),
-    ).toMatchObject({ ok: true, processor: "psp_c" });
-    expect(
-      staticRoute(
-        { ...base, token_type: "psp_token", token_provider: "psp_b" },
-        "USD",
-        [...pref],
-        PROCESSOR_ACCOUNTS_V1,
-        all,
-      ),
-    ).toMatchObject({
-      ok: true,
-      processor: "psp_b",
-      excluded: [{ reason: "token_belongs_to_other_provider" }],
+  it("never scores excluded processors and selects nothing when none are eligible", () => {
+    const inr = evalFor(base, "INR");
+    expect(inr.candidates.map((c) => c.processor_id)).toEqual(["psp_b"]);
+    expect(inr.excluded.map((x) => [x.processor_id, x.reason])).toEqual([
+      ["psp_a", "currency_not_supported"],
+      ["psp_c", "currency_not_supported"],
+    ]);
+    const expired = evalFor({ ...base, status: "expired" }, "USD");
+    expect(expired.candidates).toEqual([]);
+    expect(selectStaticPreference(expired, ["psp_a"])).toMatchObject({
+      selected: null,
+      selection_propensity: 0,
     });
   });
 
-  it("expired credentials and unconfigured processors are never routed", () => {
-    expect(
-      staticRoute({ ...base, status: "expired" }, "USD", [...pref], PROCESSOR_ACCOUNTS_V1, all),
-    ).toMatchObject({ ok: false, reason: "credential_expired" });
-    expect(staticRoute(base, "USD", ["psp_a"], PROCESSOR_ACCOUNTS_V1, () => false)).toMatchObject({
-      ok: false,
-      reason: "no_eligible_route",
-    });
+  it("excludes a candidate with no active pricing agreement", () => {
+    const e = evaluateRoutes(
+      {
+        merchant_id: "merchant_nova",
+        amount_minor: 10_000,
+        currency: "USD",
+        at: "2025-06-01T00:00:00.000Z",
+        credential: base,
+        allowed: ["psp_a", "psp_b", "psp_c"],
+        margin_bps: 3000,
+      },
+      deps,
+    );
+    expect(e.candidates).toEqual([]);
+    expect(new Set(e.excluded.map((x) => x.reason))).toEqual(new Set(["no_pricing_agreement"]));
   });
 });

@@ -47,17 +47,21 @@ npm run demo
 npm run generate
 ```
 
-| Script                                            | What it does                                                                                                                                          |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run verify`                                  | Prettier check, ESLint, TypeScript type-check, Vitest, production `tsc` build                                                                         |
-| `npm test`                                        | Unit + integration tests (Vitest)                                                                                                                     |
-| `npm run demo`                                    | Phase 1 demo: normal auth, shared decline, technical failure, lost response, natural batch (`-- --json` for JSON)                                     |
-| `npm run generate`                                | Seeded 100,000-request NovaCommerce dataset → `data/generated/…/` (CSV + metadata)                                                                    |
-| `npm run generate -- --seed 7 --count 10000`      | Different seed / size                                                                                                                                 |
-| `npm run qa:simulator`                            | Evaluator-only simulator QA: 100k × 3 providers, calibration by segment, every library scenario, webhook delivery → `docs/reports/SIMULATOR_QA_M2.md` |
-| `npm run generate -- --world v1`                  | Reproduce the M1 (UTC-profile) dataset; default is world v2 (issuer-local time)                                                                       |
-| `npm run reset`                                   | Delete generated synthetic datasets                                                                                                                   |
-| `npm run lint` / `typecheck` / `build` / `format` | Individual checks                                                                                                                                     |
+| Script                                                                    | What it does                                                                                                                                          |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run verify`                                                          | Prettier check, ESLint, TypeScript type-check, Vitest, production `tsc` build                                                                         |
+| `npm test`                                                                | Unit + integration tests (Vitest)                                                                                                                     |
+| `npm run demo`                                                            | Phase 1 demo: normal auth, shared decline, technical failure, lost response, natural batch (`-- --json` for JSON)                                     |
+| `npm run generate`                                                        | Seeded 100,000-request NovaCommerce dataset → `data/generated/…/` (CSV + metadata)                                                                    |
+| `npm run generate -- --seed 7 --count 10000`                              | Different seed / size                                                                                                                                 |
+| `npm run bootstrap`                                                       | M4: 30k October bootstrap observations → `data/generated/bootstrap/` (hashed JSONL + metadata)                                                        |
+| `npm run train`                                                           | M4: tune (hold-out log-loss) and train the approval estimator → `model.json`, `tuning.json`                                                           |
+| `npm run qa:estimator`                                                    | Evaluator-only: estimates vs hidden November targets → `docs/reports/ESTIMATOR_QA_M4.md`                                                              |
+| `npm run score -- --credential cred_000034 --amount 10000 --currency GBP` | M4: eligibility, per-candidate approval evidence, fees and expected contribution for one payment (no provider call)                                   |
+| `npm run qa:simulator`                                                    | Evaluator-only simulator QA: 100k × 3 providers, calibration by segment, every library scenario, webhook delivery → `docs/reports/SIMULATOR_QA_M2.md` |
+| `npm run generate -- --world v1`                                          | Reproduce the M1 (UTC-profile) dataset; default is world v2 (issuer-local time)                                                                       |
+| `npm run reset`                                                           | Delete generated synthetic datasets                                                                                                                   |
+| `npm run lint` / `typecheck` / `build` / `format`                         | Individual checks                                                                                                                                     |
 
 There is no database to seed yet: Milestone 1 keeps runtime state in memory by design
 (see [DECISIONS.md](docs/DECISIONS.md) ADR-003). From M3 the API persists to a local Supabase
@@ -72,7 +76,8 @@ not found, add Docker's CLI to your PATH (e.g. in `~/.zshrc`):
 ```bash
 npm run db:start   # local Supabase (Postgres on 127.0.0.1:54322)
 npm run db:reset   # apply supabase/migrations
-npm run db:seed    # synthetic merchant + 45,944 credentials; writes DATABASE_URL and a test key to .env.local
+npm run bootstrap && npm run train   # optional (M4): observations + approval model, loaded by db:seed
+npm run db:seed    # synthetic merchant, 45,944 credentials, capability/pricing config (+ observations/model if generated); writes DATABASE_URL and a test key to .env.local
 npm run test:db    # full suite on an isolated railiq_test database (never touches dev data)
 npm run dev        # http://localhost:3000, API under /api/v1
 npm run smoke      # (second terminal) end-to-end calls against the running server

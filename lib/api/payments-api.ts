@@ -1,7 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Clock } from "../clock.ts";
-import type { ProcessorAccountConfig } from "../config/processor-accounts.ts";
+import type { CapabilityRegistry } from "../eligibility/registry.ts";
+import type { EstimatorModel } from "../estimation/hierarchical.ts";
+import type { FxSnapshot } from "../money/fx.ts";
+import type { PricingBook } from "../pricing/agreements.ts";
+import {
+  evaluateRoutes,
+  selectStaticPreference,
+  type RoutingEvaluation,
+} from "../routing/candidates.ts";
 import { MAX_AMOUNT_MINOR } from "../money/currency.ts";
 import { resolveFromStatus } from "../payments/attempt-recorder.ts";
 import { type PaymentEvent, type PaymentStatus, transition } from "../payments/state-machine.ts";
@@ -15,7 +23,6 @@ import {
   DuplicateOrderError,
   type AttemptRow,
   type AttemptStatus,
-  type CredentialRow,
   type OperationRow,
   type OperationType,
   type PaymentEventRow,
@@ -38,22 +45,29 @@ import { hashApiKey, parseBearer } from "./keys.ts";
  *     across the network call).
  *  4. Apply results through the state machine with compare-and-set.
  *  5. Complete the operation with the exact response so replays return the same body.
- * Routing in M3 is the merchant's static preference with NO failover (M5 adds the router).
+ * Routing (M4): eligibility → per-candidate approval estimate, fee and expected contribution →
+ * selection by the merchant's static preference, with NO failover (M5 adds the strategies).
+ * The full evaluation is persisted as a routing decision before the provider call.
  */
 
 export interface ApiDeps {
   store: PaymentStore;
   processors: Partial<Record<ProviderId, PaymentProcessor>>;
-  accounts: Record<ProviderId, ProcessorAccountConfig>;
-  accountsVersion: string;
-  /** Static processor preference per merchant (M3 policy). */
+  registry: CapabilityRegistry;
+  pricing: PricingBook;
+  fx: FxSnapshot;
+  /** Approval estimator trained on logged observations (an empty model = no-history fallback). */
+  model: EstimatorModel;
+  /** Static processor preference per merchant (M3/M4 policy). */
   preferenceFor: (merchantId: string) => ProviderId[];
+  /** Pre-processing contribution margin, basis points. */
+  marginBpsFor: (merchantId: string) => number;
   clock: Clock;
   /** Override for deterministic ids in tests. */
   newId?: (prefix: string) => string;
 }
 
-const POLICY_VERSION = "static_preference.v1";
+const POLICY_VERSION = "static_preference.v2";
 const MAX_BODY_BYTES = 64 * 1024;
 const PAN_LIKE = /\d{12,19}/;
 
@@ -182,53 +196,44 @@ function attemptResource(a: AttemptRow) {
     object: "payment_attempt",
     attempt_index: a.attempt_index,
     processor: a.processor_id,
+    account_id: a.account_id,
     status: a.status,
     provider_reference: a.provider_reference,
     raw_code: a.raw_code,
     normalized_reason: a.normalized_reason,
     failure_class: a.failure_class,
     latency_ms: a.latency_ms,
+    estimated_fee_minor: a.estimated_fee_minor,
+    actual_fee_minor: a.actual_fee_minor,
+    fee_currency: a.fee_currency,
+    pricing_version: a.pricing_version,
     created_at: a.created_at,
     updated_at: a.updated_at,
   };
 }
 
-// ------------------------------------------------------------------ routing (static, M3)
+// ------------------------------------------------------------------ routing evidence
 
-type RouteDecision =
-  | { ok: true; processor: ProviderId; excluded: Array<{ processor: ProviderId; reason: string }> }
-  | { ok: false; reason: string; excluded: Array<{ processor: ProviderId; reason: string }> };
-
-export function staticRoute(
-  credential: CredentialRow,
-  currency: string,
-  preference: ProviderId[],
-  accounts: Record<ProviderId, ProcessorAccountConfig>,
-  configured: (p: ProviderId) => boolean,
-): RouteDecision {
-  if (credential.status !== "active") {
-    return { ok: false, reason: "credential_expired", excluded: [] };
-  }
-  const excluded: Array<{ processor: ProviderId; reason: string }> = [];
-  for (const p of preference) {
-    const acct = accounts[p];
-    const reason = !configured(p)
-      ? "processor_not_configured"
-      : !acct.enabled
-        ? "account_disabled"
-        : !acct.currencies.includes(currency as never)
-          ? "currency_not_supported"
-          : !acct.networks.includes(credential.card_network)
-            ? "network_not_supported"
-            : !credential.compatible_providers.includes(p)
-              ? "credential_not_compatible"
-              : credential.token_type === "psp_token" && credential.token_provider !== p
-                ? "token_belongs_to_other_provider"
-                : null;
-    if (reason === null) return { ok: true, processor: p, excluded };
-    excluded.push({ processor: p, reason });
-  }
-  return { ok: false, reason: "no_eligible_route", excluded };
+function candidateEvidence(e: RoutingEvaluation) {
+  return e.candidates.map((c) => ({
+    processor: c.processor_id,
+    account_id: c.account_id,
+    predicted_approval: Math.round(c.estimate.probability * 1e6) / 1e6,
+    interval_90: c.estimate.interval_90.map((x) => Math.round(x * 1e6) / 1e6),
+    evidence: {
+      successes: c.estimate.successes,
+      trials: c.estimate.trials,
+      fallback_level: c.estimate.fallback_level,
+      window: c.estimate.window,
+    },
+    estimated_fee_minor: c.fee.success_fee_minor,
+    estimated_failed_fee_minor: c.fee.failed_fee_minor,
+    fee_currency: c.fee.currency,
+    fee_components: c.fee.success_components,
+    pricing_version: c.fee.pricing_version,
+    expected_contribution_minor: c.expected_contribution_minor,
+    expected_contribution_reporting_minor: c.expected_contribution_reporting_minor,
+  }));
 }
 
 // ------------------------------------------------------------------ handler
@@ -434,14 +439,47 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         throw e;
       }
 
-      const route = staticRoute(
-        credential,
-        body.currency,
-        deps.preferenceFor(scope.merchant_id),
-        deps.accounts,
-        (p) => deps.processors[p] !== undefined,
+      const preference = deps.preferenceFor(scope.merchant_id);
+      const evaluation = evaluateRoutes(
+        {
+          merchant_id: scope.merchant_id,
+          amount_minor: body.amount_minor,
+          currency: body.currency,
+          at: created,
+          credential,
+          allowed: preference.filter((p) => deps.processors[p] !== undefined),
+          margin_bps: deps.marginBpsFor(scope.merchant_id),
+        },
+        { registry: deps.registry, pricing: deps.pricing, fx: deps.fx, model: deps.model },
       );
-      if (!route.ok) {
+      const selection = selectStaticPreference(evaluation, preference);
+      const decision = {
+        decision_id: newId("rdec"),
+        payment_id,
+        strategy: selection.strategy,
+        policy_version: POLICY_VERSION,
+        registry_version: evaluation.versions.registry,
+        pricing_book: evaluation.versions.pricing_book,
+        model_version: evaluation.versions.model,
+        fx_snapshot_id: evaluation.versions.fx_snapshot,
+        tie_break_rule: selection.tie_break_rule,
+        selection_propensity: selection.selection_propensity,
+        candidates: candidateEvidence(evaluation),
+        excluded: evaluation.excluded,
+        created_at: created,
+      };
+
+      if (!selection.selected) {
+        const reason =
+          evaluation.excluded.length > 0 &&
+          evaluation.excluded.every((e) => e.reason === "credential_expired")
+            ? "credential_expired"
+            : "no_eligible_route";
+        await deps.store.insertRoutingDecision({
+          ...decision,
+          attempt_id: null,
+          selected_processor: null,
+        });
         const failed = await move(
           scope,
           base,
@@ -449,33 +487,33 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
           "api",
           ctx,
           {
-            reason: route.reason,
-            excluded: route.excluded,
-            accounts_version: deps.accountsVersion,
+            reason,
+            decision_id: decision.decision_id,
+            registry_version: evaluation.versions.registry,
           },
-          { failure_reason: route.reason },
+          { failure_reason: reason },
         );
         throw new ApiError(
           422,
           "no_eligible_route",
-          `No eligible route (${route.reason}); no authorization was attempted`,
+          `No eligible route (${reason}); no authorization was attempted`,
           false,
           payment_id,
-          {
-            payment: failed ? paymentResource(failed) : undefined,
-            excluded: route.excluded,
-          },
+          { payment: failed ? paymentResource(failed) : undefined, excluded: evaluation.excluded },
         );
       }
+      const chosen = selection.selected;
 
-      // Persist intent (attempt, then route on the payment) BEFORE the provider call.
+      // Persist intent (attempt + fee estimate, decision evidence, route on the payment)
+      // BEFORE the provider call.
       const attempt_id = newId("att");
       const provider_operation_key = `${payment_id}:auth:1`;
       await deps.store.insertAttempt({
         attempt_id,
         payment_id,
         attempt_index: 1,
-        processor_id: route.processor,
+        processor_id: chosen.processor_id,
+        account_id: chosen.account_id,
         provider_operation_key,
         provider_reference: null,
         status: "intent_recorded",
@@ -483,8 +521,22 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         normalized_reason: null,
         failure_class: null,
         latency_ms: null,
+        estimated_fee_minor: chosen.fee.success_fee_minor,
+        fee_currency: chosen.fee.currency,
+        fee_breakdown: {
+          success: chosen.fee.success_components,
+          failed: chosen.fee.failed_components,
+          failed_fee_minor: chosen.fee.failed_fee_minor,
+        },
+        pricing_version: chosen.fee.pricing_version,
+        actual_fee_minor: null,
         created_at: now(),
         updated_at: now(),
+      });
+      await deps.store.insertRoutingDecision({
+        ...decision,
+        attempt_id,
+        selected_processor: chosen.processor_id,
       });
 
       const authorizing = await move(
@@ -494,17 +546,16 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
         "api",
         ctx,
         {
-          processor: route.processor,
-          excluded: route.excluded,
+          processor: chosen.processor_id,
+          decision_id: decision.decision_id,
           policy_version: POLICY_VERSION,
-          accounts_version: deps.accountsVersion,
         },
-        { processor_id: route.processor, active_attempt_id: attempt_id },
+        { processor_id: chosen.processor_id, active_attempt_id: attempt_id },
       );
       if (!authorizing) throw new Error("payment changed concurrently during creation");
       let result: AuthorizationResult;
       try {
-        result = await processorFor(route.processor).authorize({
+        result = await processorFor(chosen.processor_id).authorize({
           provider_operation_key,
           merchant_reference: payment_id,
           attempt_id,
@@ -635,17 +686,31 @@ export function createApiHandler(deps: ApiDeps): (req: Request) => Promise<Respo
     const scope = await authenticate(req);
     await loadPayment(scope, id);
     const attempts = await deps.store.listAttempts(scope, id);
-    const events = await deps.store.listPaymentEvents(scope, id);
+    const decisions = await deps.store.listRoutingDecisions(scope, id);
     return respond(
       200,
       {
         object: "list",
         payment_id: id,
         data: attempts.map(attemptResource),
-        // Routing evidence for M3: the route_selected / no_eligible_route event detail.
-        routing: events
-          .filter((e) => e.type === "route_selected" || e.type === "no_eligible_route")
-          .map((e) => ({ type: e.type, ...e.detail, at: e.occurred_at })),
+        routing_decisions: decisions.map((d) => ({
+          id: d.decision_id,
+          attempt_id: d.attempt_id,
+          strategy: d.strategy,
+          selected_processor: d.selected_processor,
+          tie_break_rule: d.tie_break_rule,
+          selection_propensity: d.selection_propensity,
+          versions: {
+            policy: d.policy_version,
+            capabilities: d.registry_version,
+            pricing: d.pricing_book,
+            model: d.model_version,
+            fx_snapshot: d.fx_snapshot_id,
+          },
+          candidates: d.candidates,
+          excluded: d.excluded,
+          created_at: d.created_at,
+        })),
       },
       ctx,
     );

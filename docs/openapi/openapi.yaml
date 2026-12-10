@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RailIQ Merchant API (simulation)
-  version: 0.2.0
+  version: 0.3.0
   summary: RailIQ unified payment API. The /payments endpoints are implemented (M3); all other paths are design-only.
   description: |
     Non-production research prototype. Synthetic data and simulated processors only.
@@ -84,10 +84,9 @@ paths:
                   data:
                     type: array
                     items: { $ref: "#/components/schemas/Attempt" }
-                  routing:
+                  routing_decisions:
                     type: array
-                    description: Routing evidence (route_selected / no_eligible_route events with exclusions and versions)
-                    items: { type: object }
+                    items: { $ref: "#/components/schemas/RoutingDecision" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
   /payments/{payment_id}/capture:
@@ -432,8 +431,66 @@ components:
         failure_class:
           { type: [string, "null"], enum: [issuer_decline, technical, capability, null] }
         latency_ms: { type: [integer, "null"] }
-        routing_decision:
-          { type: object, description: Candidates, exclusions, scores, versions, propensity }
+        account_id: { type: string }
+        estimated_fee_minor:
+          { type: integer, description: Fee estimate recorded before the provider call; immutable }
+        actual_fee_minor: { type: [integer, "null"], description: Null until reconciliation (M12) }
+        fee_currency: { type: string }
+        pricing_version: { type: string }
+    RoutingDecision:
+      type: object
+      description: Append-only decision trace persisted before the provider call (M4)
+      properties:
+        id: { type: string }
+        attempt_id: { type: [string, "null"], description: Null when no route was eligible }
+        strategy: { type: string, description: "M4: static_preference" }
+        selected_processor: { type: [string, "null"] }
+        tie_break_rule: { type: string }
+        selection_propensity: { type: number, minimum: 0, maximum: 1 }
+        versions:
+          type: object
+          properties:
+            policy: { type: string }
+            capabilities: { type: string }
+            pricing: { type: string }
+            model: { type: string }
+            fx_snapshot: { type: string }
+        candidates:
+          type: array
+          items:
+            type: object
+            properties:
+              processor: { type: string }
+              account_id: { type: string }
+              predicted_approval: { type: number }
+              interval_90: { type: array, items: { type: number } }
+              evidence:
+                type: object
+                properties:
+                  successes: { type: integer }
+                  trials: { type: integer }
+                  fallback_level:
+                    {
+                      type: string,
+                      enum: [issuer, country_network, region, psp, merchant_fallback],
+                    }
+                  window: { type: object }
+              estimated_fee_minor: { type: integer }
+              estimated_failed_fee_minor: { type: integer }
+              fee_currency: { type: string }
+              fee_components: { type: array, items: { type: object } }
+              pricing_version: { type: string }
+              expected_contribution_minor: { type: integer }
+              expected_contribution_reporting_minor: { type: integer }
+        excluded:
+          type: array
+          items:
+            type: object
+            properties:
+              processor_id: { type: string }
+              account_id: { type: [string, "null"] }
+              reason: { type: string }
+        created_at: { type: string, format: date-time }
     Error:
       type: object
       required: [error]

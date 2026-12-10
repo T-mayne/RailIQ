@@ -78,9 +78,48 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
   it("a payment can never have two authorized attempts", async () => {
     await rejects(
       sql`insert into payment_attempts (attempt_id, payment_id, attempt_index, processor_id,
-            provider_operation_key, status, created_at, updated_at)
-          values ('att_second', 'pay_db_auth', 2, 'psp_b', 'pay_db_auth:auth:2', 'authorized', now(), now())`,
+            provider_operation_key, status, account_id, estimated_fee_minor, fee_currency,
+            fee_breakdown, pricing_version, created_at, updated_at)
+          values ('att_second', 'pay_db_auth', 2, 'psp_b', 'pay_db_auth:auth:2', 'authorized',
+            'acct_nova_psp_b', 280, 'USD', '{}', 'test', now(), now())`,
       /payment_attempts_one_authorized_idx/,
+    );
+  });
+
+  it("an attempt's fee estimate is immutable; routing decisions are append-only (M4)", async () => {
+    await rejects(
+      sql`update payment_attempts set estimated_fee_minor = estimated_fee_minor + 1
+          where payment_id = 'pay_db_auth'`,
+      /fee estimate of attempt .* is immutable/,
+    );
+    const [d] =
+      await sql`select decision_id from routing_decisions where payment_id = 'pay_db_auth'`;
+    expect(d).toBeDefined();
+    await rejects(
+      sql`update routing_decisions set strategy = 'x' where decision_id = ${d!.decision_id}`,
+      /append-only/,
+    );
+    await rejects(
+      sql`delete from routing_decisions where decision_id = ${d!.decision_id}`,
+      /append-only/,
+    );
+  });
+
+  it("pricing agreements for one account cannot overlap in time (M4)", async () => {
+    const row = (id: string, from: string, to: string | null) => sql`
+      insert into pricing_agreements (book_version, agreement_id, version, processor_id, account_id,
+        success_pct_bps, success_fixed_usd_minor, cross_border_pct_bps, fx_pct_bps,
+        failed_attempt_fixed_usd_minor, effective_from, effective_to)
+      values ('test.book', ${id}, 1, 'psp_b', 'acct_nova_psp_b', 250, 30, 100, 100, 0, ${from}, ${to})`;
+    await row("p1", "2026-01-01T00:00:00Z", "2026-11-20T00:00:00Z");
+    await row("p2", "2026-11-20T00:00:00Z", null); // adjacent: allowed
+    await rejects(
+      row("p3", "2026-11-01T00:00:00Z", null),
+      /conflicting key value violates exclusion constraint/,
+    );
+    await rejects(
+      sql`update pricing_agreements set success_pct_bps = 1 where agreement_id = 'p1'`,
+      /append-only/,
     );
   });
 
@@ -136,7 +175,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
              has_table_privilege('authenticated', c.oid, 'select') auth_select
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r'`;
-    expect(rows.length).toBe(10);
+    expect(rows.length).toBe(16);
     for (const r of rows)
       expect(r).toMatchObject({ relrowsecurity: true, anon_select: false, auth_select: false });
   });

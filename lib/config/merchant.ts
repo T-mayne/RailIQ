@@ -17,6 +17,8 @@ export const MerchantConfig = z.object({
   contribution_margin_bps: z.number().int().min(0).max(10_000),
   /** Designated processor preference (static routing / tie context). */
   processor_preference: z.array(ProviderId).min(1),
+  /** Merchant-approved approval probability used when a route has no history (M4). */
+  no_history_approval_probability: z.number().min(0).max(1).optional(),
 });
 export type MerchantConfig = z.infer<typeof MerchantConfig>;
 
@@ -28,6 +30,7 @@ export const NOVACOMMERCE_V1: MerchantConfig = MerchantConfig.parse({
   reporting_currency: "USD",
   contribution_margin_bps: 3000,
   processor_preference: ["psp_a", "psp_b", "psp_c"],
+  no_history_approval_probability: 0.9,
 });
 
 /**

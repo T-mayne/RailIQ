@@ -10,6 +10,7 @@ import {
   type PaymentEventRow,
   type PaymentRow,
   type PaymentStore,
+  type RoutingDecisionRow,
   type Scope,
   type TransitionInput,
 } from "./types.ts";
@@ -33,6 +34,7 @@ export class MemoryPaymentStore implements PaymentStore {
   private readonly attempts = new Map<string, AttemptRow>();
   private readonly attemptKeys = new Set<string>();
   private readonly captures = new Map<string, CaptureRow>();
+  private readonly decisions: RoutingDecisionRow[] = [];
 
   // ---- seeding helpers (tests/demo) ----
   addApiKey(hash: string, row: ApiKeyRow): void {
@@ -151,6 +153,18 @@ export class MemoryPaymentStore implements PaymentStore {
       .filter((a) => a.payment_id === paymentId)
       .sort((x, y) => x.attempt_index - y.attempt_index)
       .map(clone);
+  }
+
+  async insertRoutingDecision(row: RoutingDecisionRow): Promise<void> {
+    if (this.decisions.some((d) => d.decision_id === row.decision_id)) {
+      throw new Error(`Duplicate decision ${row.decision_id}`);
+    }
+    this.decisions.push(clone(row));
+  }
+
+  async listRoutingDecisions(scope: Scope, paymentId: string): Promise<RoutingDecisionRow[]> {
+    if (!(await this.getPayment(scope, paymentId))) return [];
+    return this.decisions.filter((d) => d.payment_id === paymentId).map(clone);
   }
 
   async insertCapture(row: CaptureRow): Promise<void> {

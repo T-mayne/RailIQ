@@ -4,10 +4,11 @@ import { createApiHandler } from "../../lib/api/payments-api.ts";
 import { generateTestApiKey } from "../../lib/api/keys.ts";
 import { VirtualClock } from "../../lib/clock.ts";
 import { NOVACOMMERCE_V1, SYNTHETIC_FX_V1 } from "../../lib/config/merchant.ts";
-import {
-  PROCESSOR_ACCOUNTS_V1,
-  PROCESSOR_ACCOUNTS_VERSION,
-} from "../../lib/config/processor-accounts.ts";
+import { evaluateEligibility } from "../../lib/eligibility/engine.ts";
+import { CAPABILITY_REGISTRY_V1 } from "../../lib/eligibility/registry.ts";
+import { emptyModel, type EstimatorModel } from "../../lib/estimation/hierarchical.ts";
+import type { CurrencyCode } from "../../lib/money/currency.ts";
+import { PRICING_BOOK_V1 } from "../../lib/pricing/agreements.ts";
 import type { ProviderId, SyntheticCredential } from "../../lib/payments/types.ts";
 import { MemoryPaymentStore } from "../../lib/store/memory.ts";
 import { PostgresPaymentStore } from "../../lib/store/postgres.ts";
@@ -32,6 +33,7 @@ export function toCredentialRow(c: SyntheticCredential): CredentialRow {
   return {
     credential_id: c.credential_id,
     customer_id: c.customer_id,
+    issuer_id: c.issuer_id,
     issuer_country: c.issuer_country,
     card_network: c.card_network,
     funding_type: c.funding_type,
@@ -53,7 +55,7 @@ async function seedPostgres(
   const sql = postgres(url, { max: 1, onnotice: () => {} });
   try {
     await sql`truncate merchants, api_keys, customers, credentials, payments, payment_attempts,
-      payment_events, captures, operations, audit_logs restart identity cascade`;
+      payment_events, captures, operations, audit_logs, routing_decisions restart identity cascade`;
     for (const m of [NOVA, OTHER]) {
       await sql`insert into merchants (merchant_id, name, margin_bps, config_version)
         values (${m.merchant_id}, ${m.merchant_id}, 3000, 'test')`;
@@ -105,7 +107,11 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function makeHarness(kind: StoreKind, credentialCount = 300): Promise<Harness> {
+export async function makeHarness(
+  kind: StoreKind,
+  credentialCount = 300,
+  model: EstimatorModel = emptyModel(0.9),
+): Promise<Harness> {
   const pop = smallPopulation();
   const credentials = pop.credentials.slice(0, credentialCount);
   const otherCred = pop.credentials[credentialCount]!;
@@ -150,9 +156,12 @@ export async function makeHarness(kind: StoreKind, credentialCount = 300): Promi
   const handler = createApiHandler({
     store,
     processors,
-    accounts: PROCESSOR_ACCOUNTS_V1,
-    accountsVersion: PROCESSOR_ACCOUNTS_VERSION,
+    registry: CAPABILITY_REGISTRY_V1,
+    pricing: PRICING_BOOK_V1,
+    fx: SYNTHETIC_FX_V1,
+    model,
     preferenceFor: () => NOVACOMMERCE_V1.processor_preference,
+    marginBpsFor: () => NOVACOMMERCE_V1.contribution_margin_bps,
     clock,
     newId: (prefix) =>
       prefix === "pay" && queued.length
@@ -181,17 +190,28 @@ export async function makeHarness(kind: StoreKind, credentialCount = 300): Promi
   };
 }
 
-/** Credential that the static route sends to `provider` first (and only `provider` if strict). */
-export function credentialRoutedTo(h: Harness, provider: ProviderId, currency = "USD") {
-  const order: ProviderId[] = ["psp_a", "psp_b", "psp_c"];
+/** Credential whose first eligible processor (static preference) is `provider`. */
+export function credentialRoutedTo(
+  h: Harness,
+  provider: ProviderId,
+  currency = "USD",
+  amount_minor = 10_000,
+) {
   return h.credentials.find((c) => {
     if (c.status !== "active") return false;
-    const ok = (p: ProviderId) =>
-      PROCESSOR_ACCOUNTS_V1[p].currencies.includes(currency as never) &&
-      PROCESSOR_ACCOUNTS_V1[p].networks.includes(c.card_network) &&
-      c.compatible_providers.includes(p) &&
-      (c.token_type !== "psp_token" || c.token_provider === p);
-    return order.find(ok) === provider;
+    const r = evaluateEligibility(
+      {
+        merchant_id: NOVA.merchant_id,
+        amount_minor,
+        currency: currency as CurrencyCode,
+        channel: "ecommerce",
+        capture_method: "manual",
+        credential: toCredentialRow(c),
+        allowed: [...NOVACOMMERCE_V1.processor_preference],
+      },
+      { registry: CAPABILITY_REGISTRY_V1, fx: SYNTHETIC_FX_V1 },
+    );
+    return r.eligible[0]?.processor_id === provider;
   });
 }
 

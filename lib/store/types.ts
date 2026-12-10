@@ -29,6 +29,8 @@ export interface ApiKeyRow extends Scope {
 export interface CredentialRow {
   credential_id: string;
   customer_id: string;
+  /** Synthetic issuer (as a BIN/IIN lookup would provide pre-route). */
+  issuer_id: string;
   issuer_country: CountryCode;
   card_network: CardNetwork;
   funding_type: "credit" | "debit" | "prepaid";
@@ -69,9 +71,16 @@ export interface AttemptRow {
   payment_id: string;
   attempt_index: number;
   processor_id: ProviderId;
+  account_id: string;
   provider_operation_key: string;
   provider_reference: string | null;
   status: AttemptStatus;
+  /** Fee estimate made BEFORE the call (M4). Never overwritten; actual fee arrives in M12. */
+  estimated_fee_minor: number;
+  fee_currency: CurrencyCode;
+  fee_breakdown: unknown;
+  pricing_version: string;
+  actual_fee_minor: number | null;
   raw_code: string | null;
   normalized_reason: NormalizedReason | null;
   failure_class: string | null;
@@ -103,6 +112,25 @@ export interface CaptureRow {
   raw_code: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Append-only evidence for one routing decision (spec §12 decision trace). */
+export interface RoutingDecisionRow {
+  decision_id: string;
+  payment_id: string;
+  attempt_id: string | null;
+  strategy: string;
+  policy_version: string;
+  registry_version: string;
+  pricing_book: string;
+  model_version: string;
+  fx_snapshot_id: string;
+  selected_processor: ProviderId | null;
+  tie_break_rule: string;
+  selection_propensity: number;
+  candidates: unknown;
+  excluded: unknown;
+  created_at: string;
 }
 
 export interface PaymentEventRow {
@@ -181,6 +209,9 @@ export interface PaymentStore {
   insertAttempt(row: AttemptRow): Promise<void>;
   updateAttempt(attemptId: string, patch: AttemptPatch, at: string): Promise<AttemptRow>;
   listAttempts(scope: Scope, paymentId: string): Promise<AttemptRow[]>;
+
+  insertRoutingDecision(row: RoutingDecisionRow): Promise<void>;
+  listRoutingDecisions(scope: Scope, paymentId: string): Promise<RoutingDecisionRow[]>;
 
   insertCapture(row: CaptureRow): Promise<void>;
   updateCapture(

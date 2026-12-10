@@ -93,8 +93,28 @@ trigger), `captures` (Σ ≤ authorized via constraint trigger), `operations`, `
 (append-only). Row-level security is enabled on every table with no public policies. Enforced in
 the database: one authorized attempt per payment (partial unique index), unique provider operation
 key, unique (merchant, environment, order_id), unique idempotency key per operation type, amount
-bounds, and captured amount only in captured/refund states. The rest of the table below is the
-plan for later milestones.
+bounds, and captured amount only in captured/refund states.
+
+**Implemented in M4** (`supabase/migrations/20261209000002_routing_evidence.sql`):
+
+- `credentials.issuer_id` (pre-route issuer identity).
+- `payment_attempts`: `account_id`, `estimated_fee_minor`, `fee_currency`, `fee_breakdown` jsonb,
+  `pricing_version` (all immutable via trigger) and `actual_fee_minor` (null until M12).
+- `processors` (global capabilities) and `processor_accounts` (merchant enablement), keyed by
+  `registry_version`; CHECK min ≤ max.
+- `pricing_agreements` keyed by (`book_version`, `agreement_id`): bps/fixed components,
+  `[effective_from, effective_to)`; `btree_gist` exclusion constraint forbids overlapping periods
+  per account; immutable.
+- `routing_observations`: RailIQ's logged first attempts (features, chosen processor, eligible set,
+  allocation probability, label, resolution source, finality, raw/normalized code, latency, fee
+  estimate, versions); append-only. `model_versions`: parameters, training window, excluded labels,
+  data hash and counts; immutable.
+- `routing_decisions`: every candidate's predicted approval, evidence, interval, fee breakdown and
+  expected contribution, exclusions with reason codes, all versions, tie-break rule, selection
+  propensity; append-only; CHECK selected processor ⇔ attempt present.
+
+All new tables have RLS enabled with no public policies. The rest of the table below is the plan
+for later milestones.
 
 | Table                                              | Key fields                                                                                                                                                                                                                                   | Constraints / indexes                                                                                                                             |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |

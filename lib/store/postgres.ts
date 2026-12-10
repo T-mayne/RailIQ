@@ -11,6 +11,7 @@ import {
   type PaymentEventRow,
   type PaymentRow,
   type PaymentStore,
+  type RoutingDecisionRow,
   type Scope,
   type TransitionInput,
 } from "./types.ts";
@@ -54,6 +55,7 @@ function toAttempt(r: Row): AttemptRow {
     payment_id: r.payment_id as string,
     attempt_index: num(r.attempt_index),
     processor_id: r.processor_id as AttemptRow["processor_id"],
+    account_id: r.account_id as string,
     provider_operation_key: r.provider_operation_key as string,
     provider_reference: (r.provider_reference as string | null) ?? null,
     status: r.status as AttemptRow["status"],
@@ -61,8 +63,33 @@ function toAttempt(r: Row): AttemptRow {
     normalized_reason: (r.normalized_reason as AttemptRow["normalized_reason"]) ?? null,
     failure_class: (r.failure_class as string | null) ?? null,
     latency_ms: r.latency_ms == null ? null : num(r.latency_ms),
+    estimated_fee_minor: num(r.estimated_fee_minor),
+    fee_currency: r.fee_currency as AttemptRow["fee_currency"],
+    fee_breakdown: r.fee_breakdown,
+    pricing_version: r.pricing_version as string,
+    actual_fee_minor: r.actual_fee_minor == null ? null : num(r.actual_fee_minor),
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
+  };
+}
+
+function toDecision(r: Row): RoutingDecisionRow {
+  return {
+    decision_id: r.decision_id as string,
+    payment_id: r.payment_id as string,
+    attempt_id: (r.attempt_id as string | null) ?? null,
+    strategy: r.strategy as string,
+    policy_version: r.policy_version as string,
+    registry_version: r.registry_version as string,
+    pricing_book: r.pricing_book as string,
+    model_version: r.model_version as string,
+    fx_snapshot_id: r.fx_snapshot_id as string,
+    selected_processor: (r.selected_processor as RoutingDecisionRow["selected_processor"]) ?? null,
+    tie_break_rule: r.tie_break_rule as string,
+    selection_propensity: Number(r.selection_propensity),
+    candidates: r.candidates,
+    excluded: r.excluded,
+    created_at: iso(r.created_at),
   };
 }
 
@@ -130,7 +157,7 @@ export class PostgresPaymentStore implements PaymentStore {
 
   async getCredential(scope: Scope, credentialId: string): Promise<CredentialRow | null> {
     const [r] = await this.sql`
-      select credential_id, customer_id, issuer_country, card_network, funding_type, token_type,
+      select credential_id, customer_id, issuer_id, issuer_country, card_network, funding_type, token_type,
              token_provider, status, compatible_providers, supports_authentication
       from credentials
       where credential_id = ${credentialId}
@@ -256,11 +283,34 @@ export class PostgresPaymentStore implements PaymentStore {
     await this.sql`
       insert into payment_attempts (attempt_id, payment_id, attempt_index, processor_id,
         provider_operation_key, provider_reference, status, raw_code, normalized_reason,
-        failure_class, latency_ms, created_at, updated_at)
+        failure_class, latency_ms, account_id, estimated_fee_minor, fee_currency, fee_breakdown,
+        pricing_version, actual_fee_minor, created_at, updated_at)
       values (${row.attempt_id}, ${row.payment_id}, ${row.attempt_index}, ${row.processor_id},
         ${row.provider_operation_key}, ${row.provider_reference}, ${row.status}, ${row.raw_code},
-        ${row.normalized_reason}, ${row.failure_class}, ${row.latency_ms}, ${row.created_at},
-        ${row.updated_at})`;
+        ${row.normalized_reason}, ${row.failure_class}, ${row.latency_ms}, ${row.account_id},
+        ${row.estimated_fee_minor}, ${row.fee_currency}, ${this.sql.json(row.fee_breakdown as postgres.JSONValue)},
+        ${row.pricing_version}, ${row.actual_fee_minor}, ${row.created_at}, ${row.updated_at})`;
+  }
+
+  async insertRoutingDecision(row: RoutingDecisionRow): Promise<void> {
+    await this.sql`
+      insert into routing_decisions (decision_id, payment_id, attempt_id, strategy, policy_version,
+        registry_version, pricing_book, model_version, fx_snapshot_id, selected_processor,
+        tie_break_rule, selection_propensity, candidates, excluded, created_at)
+      values (${row.decision_id}, ${row.payment_id}, ${row.attempt_id}, ${row.strategy},
+        ${row.policy_version}, ${row.registry_version}, ${row.pricing_book}, ${row.model_version},
+        ${row.fx_snapshot_id}, ${row.selected_processor}, ${row.tie_break_rule},
+        ${row.selection_propensity}, ${this.sql.json(row.candidates as postgres.JSONValue)},
+        ${this.sql.json(row.excluded as postgres.JSONValue)}, ${row.created_at})`;
+  }
+
+  async listRoutingDecisions(scope: Scope, paymentId: string): Promise<RoutingDecisionRow[]> {
+    const rows = await this.sql`
+      select d.* from routing_decisions d join payments p using (payment_id)
+      where d.payment_id = ${paymentId}
+        and p.merchant_id = ${scope.merchant_id} and p.environment = ${scope.environment}
+      order by d.created_at, d.decision_id`;
+    return rows.map(toDecision);
   }
 
   async updateAttempt(attemptId: string, patch: AttemptPatch, at: string): Promise<AttemptRow> {

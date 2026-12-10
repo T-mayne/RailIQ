@@ -61,26 +61,26 @@ field) and echo a valid `X-Correlation-Id`. Capture and cancel responses include
 
 ## 3. Endpoints (phase-gated)
 
-| Method & path                                                    | Purpose                                                    | Milestone     |
-| ---------------------------------------------------------------- | ---------------------------------------------------------- | ------------- |
-| POST /payments                                                   | Create + route + authorize                                 | M3 (route M5) |
-| GET /payments/{id}                                               | Retrieve canonical payment                                 | M3            |
-| GET /payments/{id}/attempts                                      | Attempts + routing decision evidence                       | M3/M5         |
-| POST /payments/{id}/capture                                      | Full capture (partial V2), same processor                  | M3            |
-| POST /payments/{id}/cancel                                       | Void an uncaptured authorization                           | M3/V2         |
-| POST /payments/{id}/refunds                                      | Refund ≤ captured, same processor                          | V2            |
-| POST /payments/{id}/authentication                               | Resume after simulated customer authentication             | M5            |
-| GET /processors                                                  | Processor accounts + capabilities                          | M4            |
-| GET /processors/health                                           | Health + breaker state                                     | M6            |
-| POST /processors/{id}/simulate-outage                            | Simulation-only fault control                              | M6            |
-| GET/PUT /processors/{id}/account, /fee-schedules                 | Configuration (admin)                                      | M4            |
-| GET/POST /routing/policies; POST …/{version}/activate, …/archive | Policy versions                                            | M5/M7         |
-| POST /experiments; GET /experiments/{id}                         | Create run, status/results                                 | M8            |
-| GET /analytics/overview, /analytics/breakdowns                   | Metrics                                                    | M7            |
-| POST /copilot/query                                              | Read-only analyst                                          | M13 (V2)      |
-| POST /webhooks/providers/{provider}                              | Provider webhook ingestion (separate from merchant events) | M6/M11        |
-| GET/POST/DELETE /developers/test-keys                            | Sandbox key management                                     | M7            |
-| GET /exports/{resource}                                          | CSV/JSON exports                                           | M7            |
+| Method & path                                                    | Purpose                                                                        | Milestone             |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------- |
+| POST /payments                                                   | Create + eligibility/scoring + route + authorize                               | M3/M4 (strategies M5) |
+| GET /payments/{id}                                               | Retrieve canonical payment                                                     | M3                    |
+| GET /payments/{id}/attempts                                      | Attempts (fee estimates) + `routing_decisions` evidence                        | M3/M4                 |
+| POST /payments/{id}/capture                                      | Full capture (partial V2), same processor                                      | M3                    |
+| POST /payments/{id}/cancel                                       | Void an uncaptured authorization                                               | M3/V2                 |
+| POST /payments/{id}/refunds                                      | Refund ≤ captured, same processor                                              | V2                    |
+| POST /payments/{id}/authentication                               | Resume after simulated customer authentication                                 | M5                    |
+| GET /processors                                                  | Processor accounts + capabilities (M4: config in code, DB and `npm run score`) | M7                    |
+| GET /processors/health                                           | Health + breaker state                                                         | M6                    |
+| POST /processors/{id}/simulate-outage                            | Simulation-only fault control                                                  | M6                    |
+| GET/PUT /processors/{id}/account, /fee-schedules                 | Configuration (admin; M4: versioned in code + DB)                              | M7                    |
+| GET/POST /routing/policies; POST …/{version}/activate, …/archive | Policy versions                                                                | M5/M7                 |
+| POST /experiments; GET /experiments/{id}                         | Create run, status/results                                                     | M8                    |
+| GET /analytics/overview, /analytics/breakdowns                   | Metrics                                                                        | M7                    |
+| POST /copilot/query                                              | Read-only analyst                                                              | M13 (V2)              |
+| POST /webhooks/providers/{provider}                              | Provider webhook ingestion (separate from merchant events)                     | M6/M11                |
+| GET/POST/DELETE /developers/test-keys                            | Sandbox key management                                                         | M7                    |
+| GET /exports/{resource}                                          | CSV/JSON exports                                                               | M7                    |
 
 ## 4. Example
 

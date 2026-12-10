@@ -199,7 +199,7 @@ always ends with local state matching provider state.
 **Decision.**
 
 - Routing is the merchant's static preference (A → B → C) over router-visible account
-  capabilities (`lib/config/processor-accounts.ts`), with **no failover**: one attempt per
+  capabilities (`lib/config/processor-accounts.ts`, replaced in M4 by ADR-021/025), with **no failover**: one attempt per
   payment. Exclusions and versions are recorded as routing evidence.
 - Manual capture only, full amount only (partial capture and automatic capture are V2).
 - Idempotency: (merchant, environment, operation type, key) unique; request hash over canonical
@@ -212,3 +212,69 @@ always ends with local state matching provider state.
 - If the server crashes mid-operation, the operation stays `in_progress`; the recovery job that
   resumes or reconciles it is M6 (known limitation).
 - Test API keys: `rk_test_` + 32 random bytes, stored as SHA-256 only; live-looking keys rejected.
+
+## ADR-021 Two-layer capability registry; amount limits in USD-equivalent (2026-12-09, accepted)
+
+**Decision.** `lib/eligibility/registry.ts` holds versioned configuration in two layers:
+global provider capabilities (`processors`) and what NovaCommerce's account actually enables
+(`processor_accounts`). A validator rejects any account that enables something its provider
+does not support. Hypothetical values chosen so each exclusion path is exercised by real data:
+PSP C supports BRL globally but the merchant account does not enable it
+(`currency_not_enabled`); C's account is capped at USD 1,000 per payment
+(`amount_out_of_range`). Limits are compared in USD-equivalent minor units using the stored FX
+snapshot. Mandatory rules no policy can disable: an expired credential is never sent; a PSP
+token only goes to its own PSP; GB/DE issuers (SCA region, a public rule) only go to accounts
+with authentication enabled. Supersedes `lib/config/processor-accounts.ts` (removed).
+**Limitation.** GB/DE authentication is a router-side eligibility rule only; the 3DS flow is V2.
+
+## ADR-022 Pricing book, fee rounding and contribution arithmetic (2026-12-09, accepted — owner-approved rates)
+
+**Decision.** `lib/pricing/` stores immutable agreements with `[effective_from, effective_to)`
+periods. A rate change is a new agreement version; overlaps are rejected in code and by a
+Postgres exclusion constraint (`btree_gist`). Fees are computed in the payment's presentment
+currency: each component (percentage, USD-defined fixed fee converted via the FX snapshot,
+cross-border when issuer country ≠ acquiring country US, FX when presentment ≠ USD settlement)
+is rounded HALF_UP separately and then summed, so breakdowns always add up. Expected
+contribution E = p·(V·m − F) − (1 − p)·D is computed in exact integer arithmetic with p
+quantized to parts-per-million (spec example reproduced: 2492 / 2638 / 2503).
+**Limitation (stated).** E assumes a successful authorization is captured; fees are estimates
+until reconciliation (M12).
+
+## ADR-023 Bootstrap design: stratified permuted blocks, issuer-decided target (2026-12-09, accepted)
+
+**Decision.** 30,000 October-2026 requests over the local world's customers and credentials
+(generator `stream` option; v1/v2 November outputs unchanged — locked hashes still pass).
+Within each stratum (issuer country × network × eligible set) processors are assigned by
+seeded permuted blocks, so counts differ by at most one and the allocation probability is
+exactly 1/k. Unknown outcomes are resolved by an authoritative status lookup after the run;
+4 remained unresolved and are labelled as such. The approval target uses issuer decisions only
+(approved vs issuer_declined); technical, capability, requires_action and unresolved outcomes
+are counted and reported, never dropped silently. Observations reach Postgres through
+`npm run db:seed` (not a `--db` flag on the bootstrap script, as the plan suggested).
+
+## ADR-024 Estimator tuning result and interval approximation (2026-12-09, accepted)
+
+**Decision.** Grid k ∈ {1 … 5000} × min_n ∈ {1, 10, 30, 100}, time-based hold-out (train 1–24
+Oct, score 25–31 Oct, n = 6,133). The best was k = 500, min_n = 1 (log-loss 0.21114 vs 0.22572
+worst). The grid was widened once after the first run chose its upper edge (k = 200); both
+runs are reported. The final model retrains on all of October as of 2026-11-01.
+**Consequences / limitations.** With k = 500, segment counts of ~100–200 move estimates only
+partially away from the parent level, so the "issuer" fallback level reported in evidence means
+"the most specific level with data", not "estimated from issuer data alone". The 90% interval
+is a normal approximation to the level's beta posterior and inherits the prior's strength; it
+is narrower than raw-count uncertainty would suggest. Time decay is off in v1.
+
+## ADR-025 M4 API changes: decisions persisted, attempts response shape (2026-12-09, accepted)
+
+**Decision.** Selection stays static preference (`static_preference.v2`), but every create now
+persists an append-only `routing_decisions` row before the provider call: every eligible
+candidate with predicted approval, evidence, interval, fee breakdown and expected
+contribution, plus exclusions, all versions, tie-break rule and selection propensity. A
+no-route create also records a decision (no attempt). `GET /payments/{id}/attempts` returns
+`routing_decisions` in place of M3's `routing` event summary (breaking change to an unreleased
+prototype API; OpenAPI 0.3.0). Attempts carry `account_id`, `estimated_fee_minor`,
+`fee_breakdown`, `pricing_version` and `actual_fee_minor` (null until M12); a trigger makes the
+estimate immutable. When every processor is excluded because the credential expired,
+`failure_reason` is `credential_expired`. Without a trained model file the server uses the
+merchant's no-history probability (0.90), visible as `merchant_fallback` in evidence.
+Migration 2 adds NOT NULL columns without backfill: run `npm run db:reset` then `db:seed`.

@@ -41,6 +41,12 @@ export interface GenerateOptions {
   requestCount?: number;
   /** Override customer_count. Defaults to world.customer_count scaled with requestCount. */
   customerCount?: number;
+  /**
+   * Generate requests for a different time window over the SAME customers and credentials
+   * (e.g. the October bootstrap history, M4). Customers are unaffected; arrival and payment
+   * randomness use `label` so the stream is independent of the main one. Absent = unchanged.
+   */
+  stream?: { label: string; start: string; days: number; idPrefix: string };
 }
 
 const PROVIDERS: ProviderId[] = ["psp_a", "psp_b", "psp_c"];
@@ -108,6 +114,14 @@ export function generatePopulation(opts: GenerateOptions): Population {
   const credentials: SyntheticCredential[] = [];
   const credsByCustomer: SyntheticCredential[][] = [];
   const scenarioStartMs = new Date(world.scenario_start).getTime();
+  const stream = opts.stream;
+  // Arrival window and randomness labels: the main window, or the requested stream's.
+  const arrivalWorld = stream
+    ? { ...world, scenario_start: stream.start, scenario_days: stream.days }
+    : world;
+  const arrivalStartMs = new Date(arrivalWorld.scenario_start).getTime();
+  const sl: string[] = stream ? ["stream", stream.label] : [];
+  const idPrefix = stream?.idPrefix ?? "pay_";
   let credCounter = 0;
 
   for (let i = 0; i < customerCount; i++) {
@@ -163,22 +177,22 @@ export function generatePopulation(opts: GenerateOptions): Population {
     );
     countries.forEach((country, ci) => {
       const offset = world.utc_offset_hours?.[country] ?? 0;
-      const counts = apportion(hourlyIntensity(world, offset), perCountry[ci]!);
+      const counts = apportion(hourlyIntensity(arrivalWorld, offset), perCountry[ci]!);
       counts.forEach((count, h) => {
-        const rng = rngFor(seed, v, "arrivals", country, h);
+        const rng = rngFor(seed, v, ...sl, "arrivals", country, h);
         for (let k = 0; k < count; k++) {
-          arrivals.push({ ts: scenarioStartMs + h * HOUR_MS + rng.int(0, HOUR_MS - 1), country });
+          arrivals.push({ ts: arrivalStartMs + h * HOUR_MS + rng.int(0, HOUR_MS - 1), country });
         }
       });
     });
     arrivals.sort((a, b) => a.ts - b.ts || a.country!.localeCompare(b.country!));
   } else {
-    const counts = apportion(hourlyIntensity(world), requestCount);
+    const counts = apportion(hourlyIntensity(arrivalWorld), requestCount);
     counts.forEach((count, h) => {
-      const rng = rngFor(seed, v, "arrivals", h);
+      const rng = rngFor(seed, v, ...sl, "arrivals", h);
       for (let k = 0; k < count; k++) {
         arrivals.push({
-          ts: scenarioStartMs + h * HOUR_MS + rng.int(0, HOUR_MS - 1),
+          ts: arrivalStartMs + h * HOUR_MS + rng.int(0, HOUR_MS - 1),
           country: null,
         });
       }
@@ -202,8 +216,8 @@ export function generatePopulation(opts: GenerateOptions): Population {
   ) as Record<string, number>;
 
   const requests: PaymentRequest[] = arrivals.map(({ ts, country: arrivalCountry }, i) => {
-    const paymentId = `pay_${pad(i + 1)}`;
-    const rng = rngFor(seed, v, "payment", paymentId);
+    const paymentId = `${idPrefix}${pad(i + 1)}`;
+    const rng = rngFor(seed, v, ...sl, "payment", paymentId);
 
     let customerIdx: number;
     const pool = arrivalCountry ? poolByCountry.get(arrivalCountry) : undefined;

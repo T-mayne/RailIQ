@@ -12,6 +12,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import postgres from "postgres";
 import { generateTestApiKey } from "../lib/api/keys.ts";
 import { loadServerEnv } from "../lib/config/env.ts";
+import { CAPABILITY_REGISTRY_V1 } from "../lib/eligibility/registry.ts";
+import { DEFAULT_MODEL_PATH, loadModelFile } from "../lib/estimation/model-file.ts";
+import type { RoutingObservation } from "../lib/estimation/observations.ts";
+import { PRICING_BOOKS } from "../lib/pricing/agreements.ts";
 import { LOCAL_WORLD, localWorldPopulation } from "../simulator/runtime/local-world.ts";
 
 const LOCAL_DEFAULT = "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -42,6 +46,7 @@ try {
         credential_id: c.credential_id,
         ...scope,
         customer_id: c.customer_id,
+        issuer_id: c.issuer_id,
         issuer_country: c.issuer_country,
         card_network: c.card_network,
         funding_type: c.funding_type,
@@ -52,6 +57,49 @@ try {
         supports_authentication: c.supports_authentication,
       })),
     )} on conflict (credential_id) do nothing`;
+  }
+
+  // M4 configuration as actual records: capability registry, pricing books, model, observations.
+  const r = CAPABILITY_REGISTRY_V1;
+  for (const pr of Object.values(r.processors)) {
+    await sql`insert into processors ${sql({ registry_version: r.version, ...pr })} on conflict do nothing`;
+  }
+  for (const a of r.accounts) {
+    await sql`insert into processor_accounts ${sql({ registry_version: r.version, ...a })} on conflict do nothing`;
+  }
+  for (const book of Object.values(PRICING_BOOKS)) {
+    for (const a of book.agreements) {
+      await sql`insert into pricing_agreements ${sql({ book_version: book.book_version, ...a })} on conflict do nothing`;
+    }
+  }
+  let observations = 0;
+  let modelVersion: string | null = null;
+  const obsPath = "data/generated/bootstrap/observations.jsonl";
+  if (existsSync(obsPath)) {
+    const rows = readFileSync(obsPath, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => {
+        const { attempt_context: _ctx, ...o } = JSON.parse(l) as RoutingObservation;
+        return { dataset: "bootstrap_2026_10", ...o };
+      });
+    for (const part of chunk(rows, 1_000)) {
+      await sql`insert into routing_observations ${sql(part)} on conflict (observation_id) do nothing`;
+    }
+    observations = rows.length;
+  }
+  if (existsSync(DEFAULT_MODEL_PATH)) {
+    const m = loadModelFile(
+      DEFAULT_MODEL_PATH,
+      LOCAL_WORLD.merchant.no_history_approval_probability!,
+    );
+    await sql`insert into model_versions (model_version, estimator, params, trained_as_of, window_from,
+        window_to, training_observations, excluded_by_label, data_sha256, counts)
+      values (${m.model_version}, ${m.estimator}, ${sql.json(m.params as never)}, ${m.trained_as_of},
+        ${m.window.from}, ${m.window.to}, ${m.training_observations}, ${sql.json(m.excluded_by_label)},
+        ${m.data_sha256}, ${sql.json(m.counts as never)})
+      on conflict (model_version) do nothing`;
+    modelVersion = m.model_version;
   }
 
   const key = generateTestApiKey();
@@ -73,10 +121,21 @@ try {
   const [counts] = await sql`select
     (select count(*) from customers)::int as customers,
     (select count(*) from credentials)::int as credentials,
+    (select count(*) from processor_accounts)::int as processor_accounts,
+    (select count(*) from pricing_agreements)::int as pricing_agreements,
+    (select count(*) from routing_observations)::int as routing_observations,
+    (select count(*) from model_versions)::int as model_versions,
     (select count(*) from api_keys where revoked_at is null)::int as active_keys`;
   console.log(
     JSON.stringify(
-      { merchant: scope.merchant_id, ...counts, api_key_prefix: key.prefix, written: path },
+      {
+        merchant: scope.merchant_id,
+        ...counts,
+        observations_file: observations,
+        model: modelVersion,
+        api_key_prefix: key.prefix,
+        written: path,
+      },
       null,
       2,
     ),

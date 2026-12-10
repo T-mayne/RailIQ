@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SYNTHETIC_FX_V1 } from "../../lib/config/merchant.ts";
 import {
   credentialRoutedTo,
   get,
@@ -134,10 +135,44 @@ for (const { kind, enabled } of KINDS) {
         processor: "psp_a",
         status: "authorized",
       });
-      expect(attempts.routing[0]).toMatchObject({
-        type: "route_selected",
+      // 2.9% + $0.30 on $100 (+1% cross-border for a non-US issuer), recorded before the call.
+      const crossBorder = credentialRoutedTo(h, "psp_a")!.issuer_country !== "US";
+      const expectedFee = crossBorder ? 420 : 320;
+      expect(attempts.data[0]).toMatchObject({
+        account_id: "acct_nova_psp_a",
+        estimated_fee_minor: expectedFee,
+        actual_fee_minor: null,
+        fee_currency: "USD",
+        pricing_version: "novacommerce.pricing.v1/price_psp_a_v1",
+      });
+      const [d] = attempts.routing_decisions;
+      expect(attempts.routing_decisions).toHaveLength(1);
+      expect(d).toMatchObject({
+        attempt_id: attempts.data[0].id,
+        strategy: "static_preference",
+        selected_processor: "psp_a",
+        tie_break_rule: "merchant_preference_order",
+        selection_propensity: 1,
+        versions: {
+          policy: "static_preference.v2",
+          capabilities: "novacommerce.capabilities.v1",
+          pricing: "novacommerce.pricing.v1",
+          fx_snapshot: SYNTHETIC_FX_V1.id,
+        },
+      });
+      // Every eligible candidate is recorded with its evidence, fee and expected contribution.
+      for (const c of d.candidates) {
+        expect(c).toMatchObject({
+          predicted_approval: expect.any(Number),
+          evidence: { fallback_level: expect.any(String), trials: expect.any(Number) },
+          estimated_fee_minor: expect.any(Number),
+          expected_contribution_minor: expect.any(Number),
+          pricing_version: expect.stringMatching(/^novacommerce\.pricing\.v1\//),
+        });
+      }
+      expect(d.candidates[0]).toMatchObject({
         processor: "psp_a",
-        policy_version: "static_preference.v1",
+        estimated_fee_minor: expectedFee,
       });
     });
 
@@ -257,8 +292,24 @@ for (const { kind, enabled } of KINDS) {
           "exp1",
         ),
       );
-      expect((await r.json()).error.details.excluded).toEqual([]);
+      const body = await r.json();
+      expect(r.status).toBe(422);
+      expect(body.error.details.payment).toMatchObject({
+        status: "failed",
+        failure_reason: "credential_expired",
+      });
+      expect(new Set(body.error.details.excluded.map((e: { reason: string }) => e.reason))).toEqual(
+        new Set(["credential_expired"]),
+      );
       for (const p of Object.values(h.processors)) expect(p.inspectAll()).toHaveLength(0);
+      // The decision (with no selection and no attempt) is still recorded.
+      const att = await (
+        await h.handler(get(`/payments/${body.error.details.payment.id}/attempts`, h.key))
+      ).json();
+      expect(att.data).toEqual([]);
+      expect(att.routing_decisions).toMatchObject([
+        { selected_processor: null, attempt_id: null, candidates: [] },
+      ]);
     });
 
     it("duplicate order_id with a different Idempotency-Key -> 409 duplicate_order", async () => {

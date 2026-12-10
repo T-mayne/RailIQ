@@ -8,3 +8,4 @@ docs/reports/*.json
 .next
 next-env.d.ts
 supabase/.temp
+docs/reports/ESTIMATOR_QA_*.md

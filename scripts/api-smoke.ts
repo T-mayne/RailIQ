@@ -108,7 +108,29 @@ console.log(
       attempts: {
         http: attempts.http,
         count: (attempts.json.data as unknown[]).length,
-        routing: (attempts.json.routing as Array<{ processor: string }>)[0]?.processor,
+        estimated_fee_minor: (attempts.json.data as Array<{ estimated_fee_minor: number }>)[0]
+          ?.estimated_fee_minor,
+        decision: (() => {
+          const [d] = attempts.json.routing_decisions as Array<{
+            selected_processor: string;
+            candidates: Array<{
+              processor: string;
+              predicted_approval: number;
+              expected_contribution_minor: number;
+            }>;
+            versions: Record<string, string>;
+          }>;
+          return (
+            d && {
+              selected: d.selected_processor,
+              model: d.versions.model,
+              candidates: d.candidates.map(
+                (c) =>
+                  `${c.processor} p=${c.predicted_approval} E=${c.expected_contribution_minor}`,
+              ),
+            }
+          );
+        })(),
       },
       capture: {
         http: capture.http,
@@ -118,8 +140,31 @@ console.log(
       double_capture: { http: doubleCapture.http, code: doubleCapture.json.error?.code },
       cancel: { http: cancel.http, status: cancel.json.status },
       no_key: { http: unauth },
+      database: await reconcile(),
     },
     null,
     2,
   ),
 );
+
+/** Every attempt of this run has exactly one decision naming its processor; no stuck intents. */
+async function reconcile() {
+  const db = postgres(env.DATABASE_URL!, { max: 1 });
+  try {
+    const [r] = await db`
+      select count(distinct p.payment_id)::int as payments,
+             count(a.attempt_id)::int as attempts,
+             count(d.decision_id)::int as decisions,
+             count(*) filter (where d.decision_id is not null and a.attempt_id is not null
+                              and d.selected_processor = a.processor_id)::int as decision_matches_attempt,
+             count(*) filter (where a.status = 'intent_recorded')::int as stuck_intents,
+             count(*) filter (where a.attempt_id is not null and a.estimated_fee_minor is null)::int as attempts_without_fee
+      from payments p
+      left join payment_attempts a using (payment_id)
+      left join routing_decisions d on d.payment_id = p.payment_id
+      where p.order_id like ${`smoke_${run}_%`}`;
+    return r;
+  } finally {
+    await db.end();
+  }
+}
