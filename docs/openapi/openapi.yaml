@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RailIQ Merchant API (simulation)
-  version: 0.4.0
+  version: 0.5.0
   summary: RailIQ unified payment API. The /payments endpoints are implemented (M3); all other paths are design-only.
   description: |
     Non-production research prototype. Synthetic data and simulated processors only.
@@ -18,6 +18,7 @@ tags:
   - name: Routing
   - name: Experiments
   - name: Analytics
+  - name: Webhooks
 paths:
   /payments:
     post:
@@ -53,6 +54,13 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+        "503":
+          description: >-
+            no_healthy_route — every eligible processor is circuit-open; no authorization was
+            attempted (retryable; the order_id may be reused with a new Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /payments/{payment_id}:
     get:
       tags: [Payments]
@@ -178,6 +186,74 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "501": { $ref: "#/components/responses/Error" }
+  /webhooks/providers/{provider}:
+    post:
+      tags: [Webhooks]
+      operationId: receiveProviderWebhook
+      summary: Provider event ingestion (simulated providers; signature-authenticated, not API keys)
+      description: >-
+        Verifies the HMAC signature over the raw body (header x-railiq-sim-signature,
+        `t=<ms>,v1=<hex>`, 5-minute tolerance), stores the event durably, then acknowledges.
+        Duplicate deliveries return 200 with `duplicate: true` and are never reapplied. Stale or
+        contradicting events never overwrite a definitive payment state.
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [psp_a, psp_b, psp_c] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                [event_id, provider_id, type, provider_reference, provider_operation_key, sequence]
+              properties:
+                event_id: { type: string }
+                provider_id: { type: string }
+                type:
+                  type: string
+                  enum:
+                    [
+                      authorization.succeeded,
+                      authorization.failed,
+                      payment.requires_action,
+                      capture.succeeded,
+                      authorization.voided,
+                      refund.succeeded,
+                    ]
+                provider_reference: { type: string }
+                provider_operation_key: { type: string }
+                sequence: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Durably received (processing outcome included)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received: { type: boolean }
+                  duplicate: { type: boolean }
+                  processing_status:
+                    type: string
+                    enum:
+                      [
+                        received,
+                        applied,
+                        ignored_already_applied,
+                        ignored_stale,
+                        ignored_unsupported,
+                        conflict,
+                        failed,
+                        dead_lettered,
+                      ]
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
   /payments/{payment_id}/refunds:
     post:
       tags: [Payments]
@@ -492,6 +568,11 @@ components:
               lowest_latency,
               expected_contribution,
             ]
+        health:
+          type: [object, "null"]
+          description: >-
+            M6: per-processor health check at decision time — allowed, breaker states by scope,
+            blocked_by {scope, state, reason}, probe, ramp_fraction, breaker config version.
         retry:
           type: [object, "null"]
           description: For a retry decision, the failed attempt it follows and why a retry was allowed
@@ -577,6 +658,8 @@ components:
                   idempotency_conflict,
                   idempotency_in_progress,
                   authentication_unavailable,
+                  no_healthy_route,
+                  webhook_rejected,
                   duplicate_order,
                   credential_not_found,
                   sensitive_data_rejected,

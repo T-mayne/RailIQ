@@ -1,0 +1,734 @@
+{
+  "scenario": "scenario.psp_a_outage.v1",
+  "seed": "outage_demo.v1",
+  "breaker": {
+    "version": "breaker.v1",
+    "window_ms": 60000,
+    "bucket_ms": 5000,
+    "min_requests": 30,
+    "error_threshold_ppm": 50000,
+    "cooldown_ms": 30000,
+    "max_cooldown_ms": 240000,
+    "probes_to_close": 5,
+    "probe_concurrency": 1,
+    "probe_expiry_ms": 20000,
+    "ramp_steps": [
+      0.25,
+      0.5,
+      1
+    ],
+    "ramp_step_ms": 60000
+  },
+  "total": 9000,
+  "results": [
+    {
+      "arm": "static_no_failover",
+      "label": "Static primary, no failover, no breaker",
+      "http": {
+        "201": 8964,
+        "202": 15,
+        "422": 21
+      },
+      "phases": {
+        "before": {
+          "n": 600,
+          "auth": 519
+        },
+        "during": {
+          "n": 7200,
+          "auth": 411
+        },
+        "after": {
+          "n": 1200,
+          "auth": 1076
+        }
+      },
+      "a_attempts_during_outage": 6721,
+      "a_failed_attempts_during_outage": 6721,
+      "payments_with_retry": 0,
+      "no_healthy_route": 0,
+      "became_unknown": 15,
+      "unknown_at_end": 1,
+      "mean_attempt_latency_ms_during": 261,
+      "detection_ms": null,
+      "reclose_ms": null,
+      "other_breaker_transitions": [],
+      "breaker_transitions": [],
+      "traffic_10min": [
+        {
+          "bucket": "13:50",
+          "total": 600,
+          "psp_a": 555,
+          "psp_b": 34,
+          "psp_c": 8,
+          "none": 3
+        },
+        {
+          "bucket": "14:00",
+          "total": 600,
+          "psp_a": 565,
+          "psp_b": 15,
+          "psp_c": 19,
+          "none": 1
+        },
+        {
+          "bucket": "14:10",
+          "total": 600,
+          "psp_a": 552,
+          "psp_b": 27,
+          "psp_c": 21,
+          "none": 0
+        },
+        {
+          "bucket": "14:20",
+          "total": 600,
+          "psp_a": 560,
+          "psp_b": 12,
+          "psp_c": 26,
+          "none": 2
+        },
+        {
+          "bucket": "14:30",
+          "total": 600,
+          "psp_a": 564,
+          "psp_b": 11,
+          "psp_c": 22,
+          "none": 3
+        },
+        {
+          "bucket": "14:40",
+          "total": 600,
+          "psp_a": 563,
+          "psp_b": 19,
+          "psp_c": 16,
+          "none": 2
+        },
+        {
+          "bucket": "14:50",
+          "total": 600,
+          "psp_a": 557,
+          "psp_b": 29,
+          "psp_c": 14,
+          "none": 0
+        },
+        {
+          "bucket": "15:00",
+          "total": 600,
+          "psp_a": 566,
+          "psp_b": 23,
+          "psp_c": 10,
+          "none": 1
+        },
+        {
+          "bucket": "15:10",
+          "total": 600,
+          "psp_a": 567,
+          "psp_b": 17,
+          "psp_c": 13,
+          "none": 3
+        },
+        {
+          "bucket": "15:20",
+          "total": 600,
+          "psp_a": 559,
+          "psp_b": 21,
+          "psp_c": 18,
+          "none": 2
+        },
+        {
+          "bucket": "15:30",
+          "total": 600,
+          "psp_a": 558,
+          "psp_b": 21,
+          "psp_c": 19,
+          "none": 2
+        },
+        {
+          "bucket": "15:40",
+          "total": 600,
+          "psp_a": 559,
+          "psp_b": 24,
+          "psp_c": 16,
+          "none": 1
+        },
+        {
+          "bucket": "15:50",
+          "total": 600,
+          "psp_a": 551,
+          "psp_b": 29,
+          "psp_c": 20,
+          "none": 0
+        },
+        {
+          "bucket": "16:00",
+          "total": 600,
+          "psp_a": 549,
+          "psp_b": 24,
+          "psp_c": 26,
+          "none": 1
+        },
+        {
+          "bucket": "16:10",
+          "total": 600,
+          "psp_a": 564,
+          "psp_b": 23,
+          "psp_c": 13,
+          "none": 0
+        }
+      ]
+    },
+    {
+      "arm": "static_failover",
+      "label": "Static + basic failover, no breaker",
+      "http": {
+        "201": 8951,
+        "202": 28,
+        "422": 21
+      },
+      "phases": {
+        "before": {
+          "n": 600,
+          "auth": 521
+        },
+        "during": {
+          "n": 7200,
+          "auth": 6220
+        },
+        "after": {
+          "n": 1200,
+          "auth": 1079
+        }
+      },
+      "a_attempts_during_outage": 6721,
+      "a_failed_attempts_during_outage": 6721,
+      "payments_with_retry": 6491,
+      "no_healthy_route": 0,
+      "became_unknown": 28,
+      "unknown_at_end": 2,
+      "mean_attempt_latency_ms_during": 563,
+      "detection_ms": null,
+      "reclose_ms": null,
+      "other_breaker_transitions": [],
+      "breaker_transitions": [],
+      "traffic_10min": [
+        {
+          "bucket": "13:50",
+          "total": 600,
+          "psp_a": 555,
+          "psp_b": 34,
+          "psp_c": 8,
+          "none": 3
+        },
+        {
+          "bucket": "14:00",
+          "total": 600,
+          "psp_a": 565,
+          "psp_b": 15,
+          "psp_c": 19,
+          "none": 1
+        },
+        {
+          "bucket": "14:10",
+          "total": 600,
+          "psp_a": 552,
+          "psp_b": 27,
+          "psp_c": 21,
+          "none": 0
+        },
+        {
+          "bucket": "14:20",
+          "total": 600,
+          "psp_a": 560,
+          "psp_b": 12,
+          "psp_c": 26,
+          "none": 2
+        },
+        {
+          "bucket": "14:30",
+          "total": 600,
+          "psp_a": 564,
+          "psp_b": 11,
+          "psp_c": 22,
+          "none": 3
+        },
+        {
+          "bucket": "14:40",
+          "total": 600,
+          "psp_a": 563,
+          "psp_b": 19,
+          "psp_c": 16,
+          "none": 2
+        },
+        {
+          "bucket": "14:50",
+          "total": 600,
+          "psp_a": 557,
+          "psp_b": 29,
+          "psp_c": 14,
+          "none": 0
+        },
+        {
+          "bucket": "15:00",
+          "total": 600,
+          "psp_a": 566,
+          "psp_b": 23,
+          "psp_c": 10,
+          "none": 1
+        },
+        {
+          "bucket": "15:10",
+          "total": 600,
+          "psp_a": 567,
+          "psp_b": 17,
+          "psp_c": 13,
+          "none": 3
+        },
+        {
+          "bucket": "15:20",
+          "total": 600,
+          "psp_a": 559,
+          "psp_b": 21,
+          "psp_c": 18,
+          "none": 2
+        },
+        {
+          "bucket": "15:30",
+          "total": 600,
+          "psp_a": 558,
+          "psp_b": 21,
+          "psp_c": 19,
+          "none": 2
+        },
+        {
+          "bucket": "15:40",
+          "total": 600,
+          "psp_a": 559,
+          "psp_b": 24,
+          "psp_c": 16,
+          "none": 1
+        },
+        {
+          "bucket": "15:50",
+          "total": 600,
+          "psp_a": 551,
+          "psp_b": 29,
+          "psp_c": 20,
+          "none": 0
+        },
+        {
+          "bucket": "16:00",
+          "total": 600,
+          "psp_a": 549,
+          "psp_b": 24,
+          "psp_c": 26,
+          "none": 1
+        },
+        {
+          "bucket": "16:10",
+          "total": 600,
+          "psp_a": 564,
+          "psp_b": 23,
+          "psp_c": 13,
+          "none": 0
+        }
+      ]
+    },
+    {
+      "arm": "static_failover_breaker",
+      "label": "Static + failover + circuit breaker",
+      "http": {
+        "201": 8706,
+        "202": 15,
+        "422": 21,
+        "503": 258
+      },
+      "phases": {
+        "before": {
+          "n": 600,
+          "auth": 521
+        },
+        "during": {
+          "n": 7200,
+          "auth": 6225
+        },
+        "after": {
+          "n": 1200,
+          "auth": 1075
+        }
+      },
+      "a_attempts_during_outage": 34,
+      "a_failed_attempts_during_outage": 34,
+      "payments_with_retry": 57,
+      "no_healthy_route": 258,
+      "became_unknown": 15,
+      "unknown_at_end": 1,
+      "mean_attempt_latency_ms_during": 320,
+      "detection_ms": 2182,
+      "reclose_ms": 10215,
+      "other_breaker_transitions": [
+        "14:38:34 acct_nova_psp_b|NA closed->open (error_threshold)",
+        "14:39:05 acct_nova_psp_b|NA open->half_open (cooldown_elapsed)",
+        "14:39:13 acct_nova_psp_b|NA half_open->closed (probes_succeeded)",
+        "15:16:09 acct_nova_psp_b|NA closed->open (error_threshold)",
+        "15:16:41 acct_nova_psp_b|NA open->half_open (cooldown_elapsed)",
+        "15:16:57 acct_nova_psp_b|NA half_open->closed (probes_succeeded)",
+        "15:18:11 acct_nova_psp_b|NA closed->open (ramp_failure)",
+        "15:18:42 acct_nova_psp_b|NA open->half_open (cooldown_elapsed)",
+        "15:18:53 acct_nova_psp_b|NA half_open->closed (probes_succeeded)"
+      ],
+      "breaker_transitions": [
+        "14:00:02 acct_nova_psp_a|* closed->open (error_threshold)",
+        "14:00:33 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:00:33 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:01:34 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:01:34 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:03:35 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:03:35 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:07:36 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:07:36 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:11:37 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:11:37 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:15:38 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:15:38 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:19:39 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:19:39 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:23:40 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:23:40 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:27:41 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:27:41 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:31:42 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:31:42 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:35:43 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:35:43 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:39:44 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:39:44 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:43:45 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:43:45 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:47:46 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:47:46 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:51:47 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:51:47 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:55:48 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:55:48 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "14:59:49 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "14:59:50 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:03:51 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:03:51 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:07:52 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:07:52 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:11:53 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:11:53 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:15:54 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:15:54 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:19:55 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:19:55 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:23:56 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:23:56 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:27:57 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:27:57 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:31:58 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:31:58 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:35:59 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:35:59 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:40:00 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:40:00 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:44:01 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:44:01 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:48:02 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:48:02 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:52:03 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:52:03 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "15:56:04 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "15:56:04 acct_nova_psp_a|* half_open->open (probe_failed)",
+        "16:00:05 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "16:00:10 acct_nova_psp_a|* half_open->closed (probes_succeeded)",
+        "16:01:38 acct_nova_psp_a|* closed->open (ramp_failure)",
+        "16:02:08 acct_nova_psp_a|* open->half_open (cooldown_elapsed)",
+        "16:02:12 acct_nova_psp_a|* half_open->closed (probes_succeeded)"
+      ],
+      "traffic_10min": [
+        {
+          "bucket": "13:50",
+          "total": 600,
+          "psp_a": 555,
+          "psp_b": 34,
+          "psp_c": 8,
+          "none": 3
+        },
+        {
+          "bucket": "14:00",
+          "total": 600,
+          "psp_a": 7,
+          "psp_b": 556,
+          "psp_c": 19,
+          "none": 18
+        },
+        {
+          "bucket": "14:10",
+          "total": 600,
+          "psp_a": 3,
+          "psp_b": 552,
+          "psp_c": 21,
+          "none": 24
+        },
+        {
+          "bucket": "14:20",
+          "total": 600,
+          "psp_a": 2,
+          "psp_b": 547,
+          "psp_c": 26,
+          "none": 25
+        },
+        {
+          "bucket": "14:30",
+          "total": 600,
+          "psp_a": 3,
+          "psp_b": 530,
+          "psp_c": 45,
+          "none": 22
+        },
+        {
+          "bucket": "14:40",
+          "total": 600,
+          "psp_a": 2,
+          "psp_b": 546,
+          "psp_c": 32,
+          "none": 20
+        },
+        {
+          "bucket": "14:50",
+          "total": 600,
+          "psp_a": 3,
+          "psp_b": 569,
+          "psp_c": 14,
+          "none": 14
+        },
+        {
+          "bucket": "15:00",
+          "total": 600,
+          "psp_a": 2,
+          "psp_b": 565,
+          "psp_c": 10,
+          "none": 23
+        },
+        {
+          "bucket": "15:10",
+          "total": 600,
+          "psp_a": 3,
+          "psp_b": 504,
+          "psp_c": 54,
+          "none": 39
+        },
+        {
+          "bucket": "15:20",
+          "total": 600,
+          "psp_a": 2,
+          "psp_b": 551,
+          "psp_c": 26,
+          "none": 21
+        },
+        {
+          "bucket": "15:30",
+          "total": 600,
+          "psp_a": 2,
+          "psp_b": 553,
+          "psp_c": 19,
+          "none": 26
+        },
+        {
+          "bucket": "15:40",
+          "total": 600,
+          "psp_a": 3,
+          "psp_b": 559,
+          "psp_c": 16,
+          "none": 22
+        },
+        {
+          "bucket": "15:50",
+          "total": 600,
+          "psp_a": 2,
+          "psp_b": 566,
+          "psp_c": 20,
+          "none": 12
+        },
+        {
+          "bucket": "16:00",
+          "total": 600,
+          "psp_a": 386,
+          "psp_b": 178,
+          "psp_c": 26,
+          "none": 10
+        },
+        {
+          "bucket": "16:10",
+          "total": 600,
+          "psp_a": 564,
+          "psp_b": 23,
+          "psp_c": 13,
+          "none": 0
+        }
+      ]
+    },
+    {
+      "arm": "contribution_breaker",
+      "label": "Expected contribution + failover + circuit breaker",
+      "http": {
+        "201": 8957,
+        "202": 18,
+        "422": 21,
+        "503": 4
+      },
+      "phases": {
+        "before": {
+          "n": 600,
+          "auth": 534
+        },
+        "during": {
+          "n": 7200,
+          "auth": 6199
+        },
+        "after": {
+          "n": 1200,
+          "auth": 1099
+        }
+      },
+      "a_attempts_during_outage": 1454,
+      "a_failed_attempts_during_outage": 1454,
+      "payments_with_retry": 1219,
+      "no_healthy_route": 4,
+      "became_unknown": 18,
+      "unknown_at_end": 2,
+      "mean_attempt_latency_ms_during": 331,
+      "detection_ms": null,
+      "reclose_ms": null,
+      "other_breaker_transitions": [
+        "15:48:40 acct_nova_psp_b|* closed->open (error_threshold)",
+        "15:49:11 acct_nova_psp_b|* open->half_open (cooldown_elapsed)",
+        "15:49:16 acct_nova_psp_b|* half_open->closed (probes_succeeded)"
+      ],
+      "breaker_transitions": [],
+      "traffic_10min": [
+        {
+          "bucket": "13:50",
+          "total": 600,
+          "psp_a": 123,
+          "psp_b": 333,
+          "psp_c": 141,
+          "none": 3
+        },
+        {
+          "bucket": "14:00",
+          "total": 600,
+          "psp_a": 110,
+          "psp_b": 318,
+          "psp_c": 171,
+          "none": 1
+        },
+        {
+          "bucket": "14:10",
+          "total": 600,
+          "psp_a": 102,
+          "psp_b": 353,
+          "psp_c": 145,
+          "none": 0
+        },
+        {
+          "bucket": "14:20",
+          "total": 600,
+          "psp_a": 124,
+          "psp_b": 303,
+          "psp_c": 171,
+          "none": 2
+        },
+        {
+          "bucket": "14:30",
+          "total": 600,
+          "psp_a": 128,
+          "psp_b": 294,
+          "psp_c": 175,
+          "none": 3
+        },
+        {
+          "bucket": "14:40",
+          "total": 600,
+          "psp_a": 111,
+          "psp_b": 343,
+          "psp_c": 144,
+          "none": 2
+        },
+        {
+          "bucket": "14:50",
+          "total": 600,
+          "psp_a": 112,
+          "psp_b": 327,
+          "psp_c": 161,
+          "none": 0
+        },
+        {
+          "bucket": "15:00",
+          "total": 600,
+          "psp_a": 131,
+          "psp_b": 305,
+          "psp_c": 163,
+          "none": 1
+        },
+        {
+          "bucket": "15:10",
+          "total": 600,
+          "psp_a": 135,
+          "psp_b": 309,
+          "psp_c": 153,
+          "none": 3
+        },
+        {
+          "bucket": "15:20",
+          "total": 600,
+          "psp_a": 119,
+          "psp_b": 309,
+          "psp_c": 170,
+          "none": 2
+        },
+        {
+          "bucket": "15:30",
+          "total": 600,
+          "psp_a": 114,
+          "psp_b": 342,
+          "psp_c": 142,
+          "none": 2
+        },
+        {
+          "bucket": "15:40",
+          "total": 600,
+          "psp_a": 139,
+          "psp_b": 295,
+          "psp_c": 163,
+          "none": 3
+        },
+        {
+          "bucket": "15:50",
+          "total": 600,
+          "psp_a": 120,
+          "psp_b": 303,
+          "psp_c": 175,
+          "none": 2
+        },
+        {
+          "bucket": "16:00",
+          "total": 600,
+          "psp_a": 123,
+          "psp_b": 316,
+          "psp_c": 160,
+          "none": 1
+        },
+        {
+          "bucket": "16:10",
+          "total": 600,
+          "psp_a": 125,
+          "psp_b": 324,
+          "psp_c": 151,
+          "none": 0
+        }
+      ]
+    }
+  ]
+}

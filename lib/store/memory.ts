@@ -1,9 +1,16 @@
+import type { ProviderId } from "../payments/types.ts";
 import type { RoutingPolicyRow } from "../policies/policy.ts";
 import {
   DuplicateOrderError,
   type GuardEventKind,
   type GuardEventRow,
   type UnresolvedRow,
+  type BreakerEventRow,
+  type HealthWindowRow,
+  type ProviderEventPatch,
+  type ProviderEventRow,
+  type ProviderEventStatus,
+  type WebhookRejectionRow,
   type ApiKeyRow,
   type AttemptPatch,
   type AttemptRow,
@@ -33,7 +40,12 @@ export class MemoryPaymentStore implements PaymentStore {
   private readonly credentials = new Map<string, CredentialRow & Scope>();
   private readonly operations = new Map<string, OperationRow>();
   private readonly payments = new Map<string, PaymentRow>();
-  private readonly orders = new Set<string>();
+  /** order key -> payment id (a payment that failed without any attempt frees its order, M6). */
+  private readonly orders = new Map<string, string>();
+  private readonly providerEvents = new Map<string, ProviderEventRow>();
+  readonly webhookRejections: WebhookRejectionRow[] = [];
+  readonly breakerEvents: BreakerEventRow[] = [];
+  readonly healthWindows: HealthWindowRow[] = [];
   private readonly events: PaymentEventRow[] = [];
   private readonly attempts = new Map<string, AttemptRow>();
   private readonly attemptKeys = new Set<string>();
@@ -111,9 +123,12 @@ export class MemoryPaymentStore implements PaymentStore {
     operationId?: string,
   ): Promise<void> {
     const orderKey = `${row.merchant_id}:${row.environment}:${row.order_id}`;
-    if (this.orders.has(orderKey)) throw new DuplicateOrderError(row.order_id);
+    const prior = this.payments.get(this.orders.get(orderKey) ?? "");
+    if (prior && !(prior.status === "failed" && prior.active_attempt_id === null)) {
+      throw new DuplicateOrderError(row.order_id);
+    }
     if (this.payments.has(row.payment_id)) throw new Error(`Duplicate payment ${row.payment_id}`);
-    this.orders.add(orderKey);
+    this.orders.set(orderKey, row.payment_id);
     this.payments.set(row.payment_id, clone(row));
     this.events.push(clone(event));
     if (operationId) {
@@ -295,7 +310,8 @@ export class MemoryPaymentStore implements PaymentStore {
     }
     const orders = new Map<string, number>();
     for (const p of this.payments.values())
-      if (inScope(p, scope)) orders.set(p.order_id, (orders.get(p.order_id) ?? 0) + 1);
+      if (inScope(p, scope) && !(p.status === "failed" && p.active_attempt_id === null))
+        orders.set(p.order_id, (orders.get(p.order_id) ?? 0) + 1);
     return {
       payments_multi_authorized: [...auth.values()].filter((n) => n > 1).length,
       orders_multi_payment: [...orders.values()].filter((n) => n > 1).length,
@@ -374,6 +390,114 @@ export class MemoryPaymentStore implements PaymentStore {
   async listRoutingDecisions(scope: Scope, paymentId: string): Promise<RoutingDecisionRow[]> {
     if (!(await this.getPayment(scope, paymentId))) return [];
     return this.decisions.filter((d) => d.payment_id === paymentId).map(clone);
+  }
+
+  async findAttemptByProviderKey(
+    key: string,
+  ): Promise<{ attempt: AttemptRow; scope: Scope } | null> {
+    for (const a of this.attempts.values()) {
+      if (a.provider_operation_key !== key) continue;
+      const p = this.payments.get(a.payment_id)!;
+      return {
+        attempt: clone(a),
+        scope: { merchant_id: p.merchant_id, environment: p.environment },
+      };
+    }
+    return null;
+  }
+
+  async insertProviderEvent(
+    row: ProviderEventRow,
+  ): Promise<{ inserted: boolean; row: ProviderEventRow }> {
+    const k = `${row.provider_id}:${row.event_id}`;
+    const existing = this.providerEvents.get(k);
+    if (existing) {
+      existing.delivery_count += 1;
+      return { inserted: false, row: clone(existing) };
+    }
+    this.providerEvents.set(k, clone(row));
+    return { inserted: true, row: clone(row) };
+  }
+
+  async getProviderEvent(provider: ProviderId, eventId: string): Promise<ProviderEventRow | null> {
+    const e = this.providerEvents.get(`${provider}:${eventId}`);
+    return e ? clone(e) : null;
+  }
+
+  async updateProviderEvent(
+    provider: ProviderId,
+    eventId: string,
+    patch: ProviderEventPatch,
+  ): Promise<void> {
+    const e = this.providerEvents.get(`${provider}:${eventId}`);
+    if (!e) throw new Error(`Unknown provider event ${provider}:${eventId}`);
+    Object.assign(e, clone(patch));
+  }
+
+  async listProviderEvents(filter: {
+    statuses?: ProviderEventStatus[];
+    limit: number;
+  }): Promise<ProviderEventRow[]> {
+    return [...this.providerEvents.values()]
+      .filter((e) => !filter.statuses || filter.statuses.includes(e.processing_status))
+      .sort(
+        (a, b) =>
+          a.received_at.localeCompare(b.received_at) || a.event_id.localeCompare(b.event_id),
+      )
+      .slice(0, filter.limit)
+      .map(clone);
+  }
+
+  async listDueProviderEvents(now: string, limit: number): Promise<ProviderEventRow[]> {
+    return [...this.providerEvents.values()]
+      .filter(
+        (e) =>
+          (e.processing_status === "received" || e.processing_status === "failed") &&
+          (e.next_attempt_at === null || e.next_attempt_at <= now),
+      )
+      .sort(
+        (a, b) =>
+          a.received_at.localeCompare(b.received_at) || a.event_id.localeCompare(b.event_id),
+      )
+      .slice(0, limit)
+      .map(clone);
+  }
+
+  async maxProcessedSequence(provider: ProviderId, reference: string): Promise<number> {
+    let max = 0;
+    for (const e of this.providerEvents.values())
+      if (
+        e.provider_id === provider &&
+        e.provider_reference === reference &&
+        ["applied", "ignored_already_applied", "conflict"].includes(e.processing_status)
+      )
+        max = Math.max(max, e.sequence);
+    return max;
+  }
+
+  async recordWebhookRejection(row: WebhookRejectionRow): Promise<void> {
+    this.webhookRejections.push(clone(row));
+  }
+
+  async countWebhookRejections(): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const r of this.webhookRejections) out[r.reason] = (out[r.reason] ?? 0) + 1;
+    return out;
+  }
+
+  async insertBreakerEvents(rows: BreakerEventRow[]): Promise<void> {
+    this.breakerEvents.push(...rows.map(clone));
+  }
+
+  async listBreakerEvents(limit: number): Promise<BreakerEventRow[]> {
+    return [...this.breakerEvents]
+      .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+      .slice(0, limit)
+      .map(clone);
+  }
+
+  async insertHealthWindows(rows: HealthWindowRow[]): Promise<void> {
+    this.healthWindows.push(...rows.map(clone));
   }
 
   async insertCapture(row: CaptureRow): Promise<void> {

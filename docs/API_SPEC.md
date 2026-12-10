@@ -103,6 +103,25 @@ authentication_id}`. `POST /payments/{id}/authentication` (Idempotency-Key requi
   `POST /api/internal/simulation/faults` require `RAILIQ_ADMIN_TOKEN`, never a merchant key, and
   return 404 when no token is configured.
 
+### M6 semantics
+
+- **Health gating.** Processors whose circuit breaker is open (or outside the ramp share) are
+  excluded as `health_blocked` before scoring; `GET …/attempts` decisions carry `health` per
+  processor (`allowed`, breaker `states` by scope, `blocked_by`, `probe`, `ramp_fraction`,
+  `config`). If every eligible processor is blocked: **503 `no_healthy_route`**, retryable, no
+  authorization attempted; the same `order_id` may be submitted again with a new
+  Idempotency-Key.
+- **Timeouts.** A provider call slower than 8 s is treated as a timeout: `202 unknown`, verified
+  like any lost response, never failed over.
+- **Provider webhooks.** `POST /api/v1/webhooks/providers/{psp_a|psp_b|psp_c}` — signature
+  (`x-railiq-sim-signature: t=<ms>,v1=<hmac>`), not an API key. `200 {received, duplicate,
+processing_status}` once durably stored; `400 malformed_payload`, `401 webhook_rejected`
+  (bad signature, stale timestamp, provider mismatch), `404` unknown provider, `413` too large.
+  Webhooks can resolve `unknown` payments and confirm captures/voids; they never overwrite a
+  definitive state.
+- **Internal (simulation only, admin token).** `POST /api/internal/{tick, health,
+events/replay, simulation/scenario}` in addition to M5's `recover` and `simulation/faults`.
+
 ## 4. Example
 
 ```http

@@ -4,18 +4,11 @@
  *
  * The simulated providers live inside the server process, so recovery must run there too:
  * this CLI calls POST /api/internal/recover with RAILIQ_ADMIN_TOKEN from .env.local
- * (simulation-only; never printed). It finishes operations whose lease expired (crashed
- * requests) and re-checks due unresolved items with backoff; exhausted items need review.
+ * (simulation-only; never printed). Since M6 the server's background worker also runs
+ * recovery every few seconds; this command is for an immediate, visible pass.
  */
-import { readEnvLocal } from "./env-local.ts";
+import { internalCall } from "./internal-call.ts";
 
-const env = readEnvLocal();
-const base = process.argv[2] ?? "http://localhost:3000";
-if (!env.RAILIQ_ADMIN_TOKEN)
-  throw new Error("RAILIQ_ADMIN_TOKEN missing; re-run `npm run db:seed`");
-const r = await fetch(`${base}/api/internal/recover`, {
-  method: "POST",
-  headers: { authorization: `Bearer ${env.RAILIQ_ADMIN_TOKEN}` },
-});
-console.log(JSON.stringify({ http: r.status, ...((await r.json()) as object) }, null, 2));
-if (!r.ok) process.exitCode = 1;
+const r = await internalCall("/recover", {}, process.argv[2]);
+console.log(JSON.stringify({ http: r.http, ...r.json }, null, 2));
+if (r.http !== 200) process.exitCode = 1;

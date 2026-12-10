@@ -154,6 +154,99 @@ const scaReplay = await call(
   `smoke_${run}_sca_auth`,
 );
 const recovery = await admin("/recover");
+
+// ---- M6: webhook resolution of a lost response (background worker delivers the event).
+await admin("/simulation/faults", { provider: "*", kind: "approved_then_response_lost" });
+const hooked = await m5Create("hooked", 4);
+const hookDb = postgres(env.DATABASE_URL!, { max: 1 });
+// Poll (<= 45 s): simulated provider-side lag + delivery delay + 5 s worker interval.
+const hookStart = Date.now();
+while (Date.now() - hookStart < 45_000) {
+  const [row] =
+    await hookDb`select status from payments where payment_id = ${String(hooked.json.id)}`;
+  if (row?.status !== "unknown") break;
+  await new Promise((r) => setTimeout(r, 1_000));
+}
+const hookWaitMs = Date.now() - hookStart;
+const hookEvents =
+  await hookDb`select event_type, processing_status, delivery_count from provider_events
+  where payment_id = ${String(hooked.json.id)} order by received_at`;
+const [hookPayment] =
+  await hookDb`select status from payments where payment_id = ${String(hooked.json.id)}`;
+const hookSources = await hookDb`select source, new_status from payment_events
+  where payment_id = ${String(hooked.json.id)} order by occurred_at`;
+await hookDb.end();
+
+// ---- M6: live circuit breaker. Outage on PSP B, drive traffic, observe exclusion, recover.
+const breakerCreds = await (async () => {
+  const db = postgres(env.DATABASE_URL!, { max: 1 });
+  try {
+    return await db`select credential_id from credentials where status = 'active'
+      and token_type <> 'psp_token' and 'psp_b' = any(compatible_providers)
+      and issuer_country in ('US', 'GB', 'DE') and card_network <> 'amex' order by credential_id limit 120`;
+  } finally {
+    await db.end();
+  }
+})();
+const outage = await admin("/simulation/scenario", {
+  provider: "psp_b",
+  preset: "outage",
+  duration_s: 600,
+});
+const bTally: Record<string, number> = {};
+for (let i = 0; i < breakerCreds.length; i++) {
+  const r = await call(
+    "POST",
+    "/payments",
+    {
+      order_id: `smoke_${run}_brk_${i}`,
+      amount_minor: 5000,
+      currency: "USD",
+      credential_id: breakerCreds[i]!.credential_id,
+    },
+    `smoke_${run}_brk_${i}`,
+  );
+  bTally[String(r.json.status ?? r.json.error?.code)] =
+    (bTally[String(r.json.status ?? r.json.error?.code)] ?? 0) + 1;
+}
+const healthDuring = await admin("/health");
+const blockedProbe = await call(
+  "POST",
+  "/payments",
+  {
+    order_id: `smoke_${run}_brk_after`,
+    amount_minor: 5000,
+    currency: "USD",
+    credential_id: breakerCreds[0]!.credential_id,
+  },
+  `smoke_${run}_brk_after`,
+);
+const blockedDecision = (
+  (await call("GET", `/payments/${blockedProbe.json.id}/attempts`)).json
+    .routing_decisions as Array<{
+    excluded: Array<{ processor_id: string; reason: string }>;
+    health: Record<string, { allowed: boolean; blocked_by: unknown }> | null;
+  }>
+)[0];
+const cleared = await admin("/simulation/scenario", { preset: "clear" });
+await new Promise((r) => setTimeout(r, 32_000)); // cooldown (30 s) before half-open probes
+for (let i = 0; i < 40; i++)
+  await call(
+    "POST",
+    "/payments",
+    {
+      order_id: `smoke_${run}_rec_${i}`,
+      amount_minor: 5000,
+      currency: "USD",
+      credential_id: breakerCreds[i]!.credential_id,
+    },
+    `smoke_${run}_rec_${i}`,
+  );
+const healthAfter = await admin("/health");
+const bScopes = (h: { json: Record<string, unknown> }) =>
+  ((h.json.scopes as Array<{ scope: string; state: string; ramp_fraction: number | null }>) ?? [])
+    .filter((s) => s.scope.includes("psp_b"))
+    .map((s) => `${s.scope}:${s.state}${s.ramp_fraction !== null ? `@${s.ramp_fraction}` : ""}`);
 const noAdmin = await fetch(`${base}/api/internal/recover`, { method: "POST" }).then(
   (r) => r.status,
 );
@@ -223,6 +316,39 @@ console.log(
       },
       m5_recovery_run: recovery,
       m5_internal_without_token: { http: noAdmin },
+      m6_webhook: {
+        create: { http: hooked.http, status: hooked.json.status },
+        provider_events: hookEvents,
+        payment_now: hookPayment?.status,
+        waited_ms: hookWaitMs,
+        payment_event_sources: hookSources.map((e) => `${e.source}:${e.new_status}`),
+      },
+      m6_breaker: {
+        outage_started: Boolean(outage.json.started),
+        payments_during_outage: bTally,
+        psp_b_scopes_during: bScopes(healthDuring),
+        next_payment: {
+          http: blockedProbe.http,
+          status: blockedProbe.json.status,
+          processor: blockedProbe.json.processor,
+        },
+        next_payment_psp_b_excluded:
+          blockedDecision?.excluded.find((x) => x.processor_id === "psp_b")?.reason ?? null,
+        next_payment_psp_b_health: blockedDecision?.health?.psp_b ?? null,
+        cleared: cleared.json.cleared,
+        psp_b_scopes_after_recovery_traffic: bScopes(healthAfter),
+        recent_transitions: (
+          (healthAfter.json.recent_transitions as Array<{
+            scope: string;
+            from: string;
+            to: string;
+            reason: string;
+          }>) ?? []
+        )
+          .filter((t) => t.scope.includes("psp_b"))
+          .map((t) => `${t.scope} ${t.from}->${t.to} (${t.reason})`)
+          .reverse(),
+      },
       database: await reconcile(),
     },
     null,

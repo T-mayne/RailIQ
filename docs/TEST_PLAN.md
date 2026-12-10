@@ -65,6 +65,19 @@ Evaluator-only (not a test): `npm run qa:estimator` → `docs/reports/ESTIMATOR_
 Live (not a test suite): `npm run smoke` now forces a failover, a lost response and an
 authentication resume through the simulation-only fault endpoint; `npm run report:duplicates`.
 
+### Added in M6
+
+| Suite                        | File                                        | What it proves                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Breakers                     | `tests/unit/breaker.test.ts`                | Minimum sample; exactly-5% threshold; decline and success storms open nothing; timeouts count; window expiry; half-open → 5 probes → close; ramp shares ≈ 25/50/100%; doubled + capped cooldown; ramp failure; probe expiry; single-region incident opens only that region; broad incident opens account scope; low-volume blind spot pinned; percentiles and minute aggregates |
+| Event decisions              | `tests/unit/events-apply.test.ts`           | Full decision table: stale, unsupported, already applied, defer, conflict, resolve unknown, capture/void forward-only                                                                                                                                                                                                                                                           |
+| Health + webhooks (both DBs) | `tests/integration/health-webhooks.test.ts` | Outage → breaker open → `health_blocked` evidence → probes → ramp; decline storm; all-route outage → 503 + order reuse; capture while open; 8 s timeout → unknown; webhook resolves lost response; redelivery deduped; stale and contradicting events; rejection counts with nothing stored; dead letter after 5 + replay rules; health windows persisted                       |
+| Schema (M6)                  | `tests/integration/postgres-schema.test.ts` | Provider event content immutable / undeletable / unique; breaker and window tables append-only with checks; order reuse only after failed-without-attempt                                                                                                                                                                                                                       |
+
+Live: `npm run smoke` adds a webhook-resolved lost response and a live PSP B outage (breaker
+open → `health_blocked` → clear → probes → ramp). Scripted: `npm run demo:outage` →
+`docs/reports/OUTAGE_DEMO_M6.md`.
+
 ## 2. Planned unit tests (by milestone)
 
 Pricing and surcharges, eligibility and incompatible credentials (M4); sparse estimates and

@@ -117,6 +117,7 @@ try {
         '[]', 1, 'seeded default (M5)', 'db:seed', ${at}, 'db:seed', ${at})`;
   }
   const adminToken = `adm_test_${randomBytes(32).toString("base64url")}`;
+  const webhookSecret = `whsec_sim_${randomBytes(32).toString("base64url")}`;
 
   const key = generateTestApiKey();
   await sql`insert into api_keys (key_id, merchant_id, environment, hashed_key, prefix)
@@ -127,7 +128,13 @@ try {
   const kept = existsSync(path)
     ? readFileSync(path, "utf8")
         .split("\n")
-        .filter((l) => l && !/^(RAILIQ_TEST_API_KEY|RAILIQ_ADMIN_TOKEN|DATABASE_URL)=/.test(l))
+        .filter(
+          (l) =>
+            l &&
+            !/^(RAILIQ_TEST_API_KEY|RAILIQ_ADMIN_TOKEN|RAILIQ_SIM_WEBHOOK_SECRET|DATABASE_URL)=/.test(
+              l,
+            ),
+        )
     : [];
   writeFileSync(
     path,
@@ -136,6 +143,7 @@ try {
       `DATABASE_URL=${url}`,
       `RAILIQ_TEST_API_KEY=${key.key}`,
       `RAILIQ_ADMIN_TOKEN=${adminToken}`,
+      `RAILIQ_SIM_WEBHOOK_SECRET=${webhookSecret}`,
       "",
     ].join("\n"),
   );

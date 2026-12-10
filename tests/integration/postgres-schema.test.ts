@@ -189,6 +189,55 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
     );
   });
 
+  it("M6: provider event content is immutable and never deleted; transitions and windows append-only", async () => {
+    await sql`insert into provider_events (provider_id, event_id, event_type, provider_reference,
+        provider_operation_key, sequence, payload, received_at, signature_timestamp, processing_status)
+      values ('psp_a', 'evt_schema', 'authorization.succeeded', 'ref_s', 'k_s', 1, '{}', now(), now(), 'received')`;
+    await sql`update provider_events set processing_status = 'applied', processing_attempts = 1
+      where event_id = 'evt_schema'`; // processing fields may change
+    await rejects(
+      sql`update provider_events set sequence = 2 where event_id = 'evt_schema'`,
+      /immutable/,
+    );
+    await rejects(sql`delete from provider_events where event_id = 'evt_schema'`, /never deleted/);
+    await rejects(
+      sql`insert into provider_events (provider_id, event_id, event_type, provider_reference,
+          provider_operation_key, sequence, payload, received_at, signature_timestamp, processing_status)
+        values ('psp_a', 'evt_schema', 'x', 'r', 'k', 1, '{}', now(), now(), 'received')`,
+      /provider_events_pkey/,
+    );
+    await sql`insert into circuit_breaker_events (event_id, processor_id, account_id, region, scope,
+        config_version, from_state, to_state, reason, window_counts, cooldown_ms, occurred_at)
+      values ('brk_schema', 'psp_a', 'acct_nova_psp_a', 'EU', 'acct_nova_psp_a|EU', 'breaker.v1',
+        'closed', 'open', 'error_threshold', '{}', 30000, now())`;
+    await rejects(
+      sql`delete from circuit_breaker_events where event_id = 'brk_schema'`,
+      /append-only/,
+    );
+    await rejects(
+      sql`insert into circuit_breaker_events (event_id, processor_id, account_id, region, scope,
+          config_version, from_state, to_state, reason, window_counts, cooldown_ms, occurred_at)
+        values ('brk_same', 'psp_a', 'a', 'EU', 's', 'v', 'open', 'open', 'x', '{}', 0, now())`,
+      /check/,
+    );
+    await rejects(
+      sql`insert into health_windows (scope, minute, processor_id, account_id, region, requests,
+          technical, timeouts, issuer_declines) values ('s', now(), 'psp_a', 'a', 'EU', 1, 1, 1, 0)`,
+      /check/,
+    );
+  });
+
+  it("M6: a payment that failed with no attempt frees its order_id; executed payments still block it", async () => {
+    const ins = (id: string, status: string) => sql`insert into payments (payment_id, merchant_id,
+        environment, order_id, credential_id, amount_minor, currency, capture_method, status,
+        failure_reason, policy_version, created_at, updated_at)
+      select ${id}, 'merchant_nova', 'simulation', 'o_reuse', credential_id, 100, 'USD', 'manual',
+        ${status}, 'no_healthy_route', 'p', now(), now() from credentials limit 1`;
+    await ins("pay_reuse_1", "failed");
+    await ins("pay_reuse_2", "routing");
+    await rejects(ins("pay_reuse_3", "routing"), /payments_order_executed_idx/);
+  });
+
   it("captures can never exceed the authorized amount", async () => {
     await rejects(
       sql`insert into captures (capture_id, payment_id, attempt_id, provider_operation_key, amount_minor,
@@ -223,7 +272,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
       sql`insert into payments select 'pay_dup_order', merchant_id, environment, order_id, credential_id, amount_minor,
             currency, capture_method, 'routing', null, null, null, 0, policy_version, now(), now()
           from payments where payment_id = 'pay_db_auth'`,
-      /payments_merchant_id_environment_order_id_key/,
+      /payments_order_executed_idx/,
     );
     await rejects(
       sql`insert into operations (operation_id, merchant_id, environment, operation_type, idempotency_key,
@@ -241,7 +290,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Postgres schema invariants", () => {
              has_table_privilege('authenticated', c.oid, 'select') auth_select
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r'`;
-    expect(rows.length).toBe(19);
+    expect(rows.length).toBe(23);
     for (const r of rows)
       expect(r).toMatchObject({ relrowsecurity: true, anon_select: false, auth_select: false });
   });

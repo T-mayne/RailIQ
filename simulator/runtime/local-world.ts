@@ -6,7 +6,13 @@ import { generatePopulation, type Population } from "../generators/population.ts
 import { HiddenWorld } from "../hidden/world.ts";
 import { SimulatedProcessor } from "../processor-behaviors/simulated-processor.ts";
 import { SCENARIOS } from "../scenarios/library.ts";
-import type { Injection, Scenario } from "../scenarios/scenario.ts";
+import type {
+  ConditionWindow,
+  Injection,
+  ProviderConditions,
+  Scenario,
+} from "../scenarios/scenario.ts";
+import { EventDeliveryChannel, type DeliveryEnvelope } from "../events/delivery.ts";
 
 /**
  * The single definition of the local synthetic world shared by `npm run db:seed` (which writes
@@ -55,10 +61,25 @@ export interface LocalSimulation {
     authenticationId: string,
     succeed?: boolean,
   ): "succeeded" | "failed";
+  /** Start a condition window now for `durationMs` (outage, degradation, latency...). */
+  startWindow(
+    provider: ProviderId | "*",
+    conditions: ProviderConditions,
+    durationMs: number,
+    name: string,
+  ): ConditionWindow;
+  /** End every active window now. */
+  clearWindows(): number;
+  activeWindows(): ConditionWindow[];
+  /** Webhook deliveries due now (delays, duplicates, reordering as configured). */
+  deliverDue(): DeliveryEnvelope[];
 }
 
-export function localSimulation(clock: Clock): LocalSimulation {
-  const scenario: Scenario = { ...SCENARIOS.normal, injections: {} };
+export function localSimulation(
+  clock: Clock,
+  webhookSecrets: Partial<Record<ProviderId, string>> = {},
+): LocalSimulation {
+  const scenario: Scenario = { ...SCENARIOS.normal, injections: {}, windows: [] };
   const world = new HiddenWorld(scenario, LOCAL_WORLD.fx, localWorldPopulation().credentials);
   const faults: Array<{ provider: ProviderId | "*"; injection: Injection }> = [];
   const processors = {
@@ -77,8 +98,38 @@ export function localSimulation(clock: Clock): LocalSimulation {
       return original(request);
     };
   }
+  const channels = (Object.keys(processors) as ProviderId[])
+    .filter((id) => webhookSecrets[id])
+    .map((id) => new EventDeliveryChannel(processors[id], scenario, clock, webhookSecrets[id]!));
+  const nowIso = () => clock.now().toISOString();
   return {
     processors,
+    startWindow: (provider, conditions, durationMs, name) => {
+      const w: ConditionWindow = {
+        name,
+        provider,
+        start: nowIso(),
+        end: new Date(clock.now().getTime() + durationMs).toISOString(),
+        conditions,
+      };
+      scenario.windows!.push(w);
+      return w;
+    },
+    clearWindows: () => {
+      const now = nowIso();
+      let n = 0;
+      for (const w of scenario.windows!)
+        if (w.end > now) {
+          w.end = now;
+          n++;
+        }
+      return n;
+    },
+    activeWindows: () => scenario.windows!.filter((w) => w.start <= nowIso() && w.end > nowIso()),
+    deliverDue: () =>
+      channels
+        .flatMap((c) => c.deliverDue())
+        .sort((a, b) => a.deliver_at.localeCompare(b.deliver_at)),
     armFault: (provider, injection) => faults.push({ provider, injection }),
     pendingFaults: () => faults.length,
     completeAuthentication: (p, id, succeed) => processors[p].completeAuthentication(id, succeed),

@@ -29,6 +29,7 @@ describe("OpenAPI conformance (implemented /payments routes)", () => {
       ["/payments/{payment_id}/capture:", "post:"],
       ["/payments/{payment_id}/cancel:", "post:"],
       ["/payments/{payment_id}/authentication:", "post:"],
+      ["/webhooks/providers/{provider}:", "post:"],
     ] as const) {
       const i = yaml.indexOf(`\n  ${path}\n`);
       expect(i, path).toBeGreaterThan(-1);

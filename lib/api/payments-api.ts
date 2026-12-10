@@ -14,6 +14,10 @@ import {
 import { retryDecision } from "../payments/retry.ts";
 import { evaluateRoutes, type RoutingEvaluation } from "../routing/candidates.ts";
 import { selectRoute } from "../routing/strategies.ts";
+import type { Outcome } from "../health/breaker.ts";
+import { decideEvent, ProviderEventBody } from "../events/apply.ts";
+import { SIGNATURE_HEADER, verifySignature } from "../events/signature.ts";
+import type { HealthCheck, HealthMonitor } from "../health/monitor.ts";
 import { MAX_AMOUNT_MINOR } from "../money/currency.ts";
 import { resolveFromStatus } from "../payments/attempt-recorder.ts";
 import { type PaymentEvent, type PaymentStatus, transition } from "../payments/state-machine.ts";
@@ -29,6 +33,8 @@ import {
   type AttemptRow,
   type AttemptStatus,
   type CredentialRow,
+  type ProviderEventRow,
+  type ProviderEventStatus,
   type GuardEventKind,
   type OperationRow,
   type UnresolvedRow,
@@ -89,6 +95,12 @@ export interface ApiDeps {
     authenticationId: string,
     succeed?: boolean,
   ) => "succeeded" | "failed";
+  /** M6: processor health + circuit breakers. Absent = every processor admitted. */
+  health?: HealthMonitor;
+  /** M6: synthetic per-provider webhook signing secrets. Absent provider = no webhook endpoint. */
+  webhookSecrets?: Partial<Record<ProviderId, string>>;
+  /** M6: a response slower than this is treated as not received (outcome unknown). Default 8 s. */
+  timeoutMs?: number;
   /** TEST ONLY: throw SimulatedCrash at a named point to exercise recovery. */
   faults?: (
     point: FaultPoint,
@@ -292,6 +304,24 @@ export class SimulatedCrash extends Error {
 }
 class LeaseLost extends Error {}
 
+export interface PaymentService {
+  handle: (req: Request) => Promise<Response>;
+  recover: (opts?: { limit?: number }) => Promise<RecoverySummary>;
+  /** One scheduler pass: due webhook events, recovery, breaker timers, health windows. */
+  tick: () => Promise<{
+    events: Record<string, number>;
+    recovery: RecoverySummary;
+    health_windows: number;
+  }>;
+  processDueEvents: (limit?: number) => Promise<Record<string, number>>;
+  replayEvent: (
+    provider: ProviderId,
+    eventId: string,
+  ) => Promise<{ replayed: boolean; reason?: string; processing_status?: string }>;
+}
+
+const WEBHOOK_MAX_ATTEMPTS = 5;
+
 export interface RecoverySummary {
   expired_operations: number;
   recovered: number;
@@ -319,10 +349,7 @@ interface Flow {
   credential: CredentialRow;
 }
 
-export function createPaymentService(deps: ApiDeps): {
-  handle: (req: Request) => Promise<Response>;
-  recover: (opts?: { limit?: number }) => Promise<RecoverySummary>;
-} {
+export function createPaymentService(deps: ApiDeps): PaymentService {
   const newId = deps.newId ?? ((prefix: string) => `${prefix}_${randomUUID().replace(/-/g, "")}`);
   const now = () => deps.clock.now().toISOString();
   const later = (ms: number) => new Date(deps.clock.now().getTime() + ms).toISOString();
@@ -545,6 +572,11 @@ export function createPaymentService(deps: ApiDeps): {
   // ------------------------------------------------------------- routing + authorization
   function evaluate(f: Flow, p: PaymentRow, exclude: ProviderId[]) {
     const preference = deps.preferenceFor(f.scope.merchant_id);
+    // Health is checked for every allowed processor BEFORE scoring (spec §11 step 2).
+    const health = new Map<ProviderId, HealthCheck>();
+    if (deps.health)
+      for (const id of preference)
+        health.set(id, deps.health.check(id, f.credential.issuer_country, p.payment_id));
     const restricted = policyRestrictions(f.policy, f.credential, p, deps.fx);
     const allowed = preference.filter(
       (id) =>
@@ -569,6 +601,7 @@ export function createPaymentService(deps: ApiDeps): {
         fx: deps.fx,
         model: deps.model,
         latency: deps.latency,
+        healthAllows: (id) => health.get(id)?.allowed ?? true,
       },
     );
     evaluation.excluded = evaluation.excluded.map((x) =>
@@ -580,7 +613,42 @@ export function createPaymentService(deps: ApiDeps): {
       preference,
       payment_id: p.payment_id,
     });
-    return { evaluation, selection };
+    return { evaluation, selection, health };
+  }
+
+  function healthEvidence(health: Map<ProviderId, HealthCheck>, chosen: ProviderId | null) {
+    if (!deps.health) return null;
+    return Object.fromEntries(
+      [...health].map(([id, h]) => [
+        id,
+        {
+          allowed: h.allowed,
+          states: h.states,
+          blocked_by: h.blocked_by,
+          probe: id === chosen && h.probes.length > 0,
+          ramp_fraction: h.ramp_fraction,
+          config: deps.health!.config.version,
+        },
+      ]),
+    );
+  }
+
+  async function flushHealth() {
+    const events = deps.health?.drainEvents() ?? [];
+    if (events.length)
+      await deps.store.insertBreakerEvents(events.map((e) => ({ ...e, event_id: newId("brk") })));
+  }
+
+  function classify(r: AuthorizationResult): Outcome {
+    if (r.outcome === "authorized" || r.outcome === "requires_action") return "success";
+    if (r.outcome === "unknown") return "timeout";
+    if (r.outcome === "declined")
+      return r.failure_class === "technical"
+        ? "technical"
+        : r.failure_class === "issuer_decline"
+          ? "issuer_decline"
+          : "other";
+    return "other";
   }
 
   /** Route and authorize attempt `index` (1, or 2 = the single V1 retry). */
@@ -591,7 +659,10 @@ export function createPaymentService(deps: ApiDeps): {
     retry: RetryInfo | null,
   ): Promise<PaymentRow> {
     const tried = retry ? [retry.failed_processor] : [];
-    const { evaluation, selection } = evaluate(f, p, tried);
+    const { evaluation, selection, health } = evaluate(f, p, tried);
+    const chosenId = selection.selected?.processor_id ?? null;
+    const probes = chosenId ? (health.get(chosenId)?.probes ?? []) : [];
+    if (probes.length) deps.health!.startProbes(probes); // same tick as the check: no race
     const at = now();
     const decision = {
       decision_id: newId("rdec"),
@@ -608,6 +679,7 @@ export function createPaymentService(deps: ApiDeps): {
       excluded: evaluation.excluded,
       attempt_context: (index === 1 ? "first_attempt" : "retry") as "first_attempt" | "retry",
       retry,
+      health: healthEvidence(health, chosenId),
       created_at: at,
     };
 
@@ -622,7 +694,9 @@ export function createPaymentService(deps: ApiDeps): {
           evaluation.excluded.length > 0 &&
           evaluation.excluded.every((e) => e.reason === "credential_expired")
             ? "credential_expired"
-            : "no_eligible_route";
+            : evaluation.excluded.some((e) => e.reason === "health_blocked")
+              ? "no_healthy_route"
+              : "no_eligible_route";
         return (
           (await move(
             f.scope,
@@ -702,7 +776,7 @@ export function createPaymentService(deps: ApiDeps): {
     );
     if (!authorizing) throw new Error("payment changed concurrently during routing");
     fault("after_intent", { payment_id: p.payment_id, operation_id: f.operationId });
-    return sendAndApply(f, authorizing, attempt);
+    return sendAndApply(f, authorizing, attempt, undefined, probes);
   }
 
   async function sendAuthorization(
@@ -711,8 +785,9 @@ export function createPaymentService(deps: ApiDeps): {
     credential: CredentialRow,
     resume?: { authentication_id: string },
   ): Promise<AuthorizationResult> {
+    let result: AuthorizationResult;
     try {
-      return await processorFor(attempt.processor_id).authorize({
+      result = await processorFor(attempt.processor_id).authorize({
         provider_operation_key: resume
           ? `${attempt.provider_operation_key}:resume`
           : attempt.provider_operation_key,
@@ -741,6 +816,19 @@ export function createPaymentService(deps: ApiDeps): {
         latency_ms: 0,
       };
     }
+    // M6 timeout: a response slower than timeout_ms is one RailIQ stopped waiting for. The
+    // provider may still have executed it, so it is unknown and verified like any other.
+    const timeoutMs = deps.timeoutMs ?? 8_000;
+    if (result.outcome !== "unknown" && result.latency_ms > timeoutMs) {
+      return {
+        outcome: "unknown",
+        provider_reference: null, // the response (and its reference) was never received
+        error: "timeout",
+        normalized_reason: "unknown_outcome",
+        latency_ms: result.latency_ms,
+      };
+    }
+    return result;
   }
 
   async function sendAndApply(
@@ -748,9 +836,18 @@ export function createPaymentService(deps: ApiDeps): {
     p: PaymentRow,
     attempt: AttemptRow,
     resume?: { authentication_id: string },
+    probes: string[] = [],
   ): Promise<PaymentRow> {
     await renew(f);
     const result = await sendAuthorization(p, attempt, f.credential, resume);
+    deps.health?.record(
+      attempt.processor_id,
+      f.credential.issuer_country,
+      classify(result),
+      result.latency_ms,
+      probes,
+    );
+    await flushHealth();
     fault("after_send", { payment_id: p.payment_id, operation_id: f.operationId });
     return applyResult(f, p, attempt, result);
   }
@@ -849,6 +946,21 @@ export function createPaymentService(deps: ApiDeps): {
     scope: Scope,
     p: PaymentRow,
   ): Promise<{ status: number; body: unknown; payment_id: string }> {
+    if (
+      p.status === "failed" &&
+      p.active_attempt_id === null &&
+      p.failure_reason === "no_healthy_route"
+    ) {
+      const decisions = await deps.store.listRoutingDecisions(scope, p.payment_id);
+      throw new ApiError(
+        503,
+        "no_healthy_route",
+        "Every eligible processor is currently unavailable (circuit open); no authorization was attempted. Retry later with a new Idempotency-Key; the order_id can be reused.",
+        true,
+        p.payment_id,
+        { payment: paymentResource(p), excluded: decisions.at(-1)?.excluded ?? [] },
+      );
+    }
     if (p.status === "failed" && p.active_attempt_id === null) {
       const decisions = await deps.store.listRoutingDecisions(scope, p.payment_id);
       throw new ApiError(
@@ -980,72 +1092,13 @@ export function createPaymentService(deps: ApiDeps): {
     if (p.status === "unknown") {
       const resolved = resolveFromStatus(status) as AttemptStatus | null;
       if (!resolved) return p;
-      const technical = status.status === "failed";
-      const normalized: NormalizedReason | null =
-        resolved === "authorized"
-          ? "approved"
-          : resolved === "confirmed_failure" && technical
-            ? "confirmed_technical_failure"
-            : null;
-      await deps.store.updateAttempt(
-        attempt.attempt_id,
-        {
-          status: resolved,
-          provider_reference: status.provider_reference,
-          raw_code: status.raw_code,
-          normalized_reason: normalized,
-        },
-        now(),
-      );
-      await deps.store.resolveUnresolvedFor(
-        scope,
-        p.payment_id,
-        `provider_status_${status.status}`,
-        now(),
-      );
-      if (resolved === "confirmed_failure") {
-        const policy = await policyOf(scope, p);
-        const rd = retryDecision({
-          attempt_status: "confirmed_failure",
-          normalized_reason: normalized,
-          attempts_made: attempt.attempt_index,
-          retry_budget: policy.retry_budget,
-        });
-        if (rd.allowed && attempt.attempt_index === 1) {
-          const credential = await deps.store.getCredential(scope, p.credential_id);
-          if (credential) {
-            // The original provider CONFIRMED no authorization; only now may another route be tried.
-            return routeAttempt(
-              { scope, ctx: null, source, operationId: null, policy, credential },
-              p,
-              2,
-              {
-                failed_attempt_id: attempt.attempt_id,
-                failed_processor: attempt.processor_id,
-                failure_reason: "confirmed_by_status_lookup",
-                why: rd.why,
-              },
-            );
-          }
-        }
-      }
-      const evt: PaymentEvent =
-        resolved === "authorized"
-          ? "auth_authorized"
-          : resolved === "requires_action"
-            ? "auth_requires_action"
-            : "auth_declined";
-      return (
-        (await move(
-          scope,
-          p,
-          evt,
-          source,
-          null,
-          detail,
-          evt === "auth_declined" ? { failure_reason: "confirmed_by_status_lookup" } : {},
-        )) ?? p
-      );
+      return resolveUnknown(scope, p, attempt, resolved, {
+        provider_status: status.status,
+        provider_reference: status.provider_reference,
+        raw_code: status.raw_code,
+        source,
+        how: "status_lookup",
+      });
     }
     if (p.status === "capture_pending" && status.status === "captured") {
       await deps.store.resolveUnresolvedFor(scope, p.payment_id, "provider_status_captured", now());
@@ -1060,6 +1113,369 @@ export function createPaymentService(deps: ApiDeps): {
       return (await move(scope, p, "cancel_succeeded", source, null, detail)) ?? p;
     }
     return p;
+  }
+
+  /**
+   * Apply authoritative evidence (status lookup or webhook) to an UNKNOWN authorization. A
+   * confirmed technical failure may then take the single retry; nothing else is re-decided.
+   */
+  async function resolveUnknown(
+    scope: Scope,
+    p: PaymentRow,
+    attempt: AttemptRow,
+    resolved: AttemptStatus,
+    ev: {
+      provider_status: string;
+      provider_reference: string | null;
+      raw_code: string | null;
+      source: PaymentEventRow["source"];
+      how: "status_lookup" | "webhook";
+    },
+  ): Promise<PaymentRow> {
+    const technical = ev.provider_status === "failed";
+    const normalized: NormalizedReason | null =
+      resolved === "authorized"
+        ? "approved"
+        : resolved === "confirmed_failure" && technical
+          ? "confirmed_technical_failure"
+          : null;
+    await deps.store.updateAttempt(
+      attempt.attempt_id,
+      {
+        status: resolved,
+        provider_reference: ev.provider_reference ?? attempt.provider_reference,
+        raw_code: ev.raw_code,
+        normalized_reason: normalized,
+      },
+      now(),
+    );
+    await deps.store.resolveUnresolvedFor(
+      scope,
+      p.payment_id,
+      `${ev.how === "webhook" ? "webhook" : "provider_status"}_${ev.provider_status}`,
+      now(),
+    );
+    const confirmedBy =
+      ev.how === "webhook" ? "confirmed_by_webhook" : "confirmed_by_status_lookup";
+    if (resolved === "confirmed_failure") {
+      const policy = await policyOf(scope, p);
+      const rd = retryDecision({
+        attempt_status: "confirmed_failure",
+        normalized_reason: normalized,
+        attempts_made: attempt.attempt_index,
+        retry_budget: policy.retry_budget,
+      });
+      if (rd.allowed && attempt.attempt_index === 1) {
+        const credential = await deps.store.getCredential(scope, p.credential_id);
+        if (credential) {
+          // The original provider CONFIRMED no authorization; only now may another route be tried.
+          return routeAttempt(
+            { scope, ctx: null, source: ev.source, operationId: null, policy, credential },
+            p,
+            2,
+            {
+              failed_attempt_id: attempt.attempt_id,
+              failed_processor: attempt.processor_id,
+              failure_reason: confirmedBy,
+              why: rd.why,
+            },
+          );
+        }
+      }
+    }
+    const evt: PaymentEvent =
+      resolved === "authorized"
+        ? "auth_authorized"
+        : resolved === "requires_action"
+          ? "auth_requires_action"
+          : "auth_declined";
+    return (
+      (await move(
+        scope,
+        p,
+        evt,
+        ev.source,
+        null,
+        { provider_status: ev.provider_status, attempt_id: attempt.attempt_id, via: ev.how },
+        evt === "auth_declined" ? { failure_reason: confirmedBy } : {},
+      )) ?? p
+    );
+  }
+
+  // ---------------------------------------------------------------- provider webhooks (M6)
+  async function receiveWebhook(req: Request, ctx: Ctx, provider: string): Promise<Response> {
+    const at = now();
+    const reject = async (status: number, reason: string, message: string) => {
+      await deps.store.recordWebhookRejection({
+        rejection_id: newId("whr"),
+        provider_id: provider.slice(0, 40),
+        reason,
+        received_at: at,
+      });
+      throw new ApiError(
+        status,
+        reason === "unknown_provider" ? "route_not_found" : "webhook_rejected",
+        message,
+      );
+    };
+    const secret = deps.webhookSecrets?.[provider as ProviderId];
+    if (!secret) return reject(404, "unknown_provider", "No webhook endpoint for this provider");
+    const raw = await req.text();
+    if (raw.length > MAX_BODY_BYTES)
+      return reject(413, "payload_too_large", "Webhook body too large");
+    const sig = verifySignature(
+      raw,
+      req.headers.get(SIGNATURE_HEADER) ?? undefined,
+      secret,
+      deps.clock.now().getTime(),
+    );
+    if (!sig.valid) return reject(401, sig.reason, `Signature verification failed (${sig.reason})`);
+    let parsed;
+    try {
+      parsed = ProviderEventBody.safeParse(JSON.parse(raw));
+    } catch {
+      return reject(400, "malformed_payload", "Webhook body is not JSON");
+    }
+    if (!parsed.success) return reject(400, "malformed_payload", "Webhook body failed validation");
+    const body = parsed.data;
+    if (body.provider_id !== provider) {
+      return reject(401, "provider_mismatch", "Event provider does not match this endpoint");
+    }
+    // Durable receipt BEFORE acknowledgement; duplicates are counted, never reapplied.
+    const { inserted, row } = await deps.store.insertProviderEvent({
+      provider_id: body.provider_id,
+      event_id: body.event_id,
+      event_type: body.type,
+      provider_reference: body.provider_reference,
+      provider_operation_key: body.provider_operation_key,
+      sequence: body.sequence,
+      payload: body as Record<string, unknown>,
+      received_at: at,
+      signature_timestamp: new Date(sig.timestamp_ms).toISOString(),
+      delivery_count: 1,
+      merchant_id: null,
+      environment: null,
+      payment_id: null,
+      attempt_id: null,
+      processing_status: "received",
+      processing_attempts: 0,
+      next_attempt_at: null,
+      last_error: null,
+      detail: {},
+      processed_at: null,
+    });
+    if (!inserted) {
+      return respond(
+        200,
+        { received: true, duplicate: true, processing_status: row.processing_status },
+        ctx,
+      );
+    }
+    const status = await processProviderEvent(row);
+    return respond(200, { received: true, duplicate: false, processing_status: status }, ctx);
+  }
+
+  /** Process one received event; failures are retried with backoff, then dead-lettered. */
+  async function processProviderEvent(row: ProviderEventRow): Promise<ProviderEventStatus> {
+    const at = now();
+    try {
+      const outcome = await applyProviderEvent(row);
+      await deps.store.updateProviderEvent(row.provider_id, row.event_id, {
+        ...outcome.link,
+        processing_status: outcome.status,
+        processing_attempts: row.processing_attempts + 1,
+        next_attempt_at: null,
+        last_error: null,
+        detail: outcome.detail,
+        processed_at: at,
+      });
+      return outcome.status;
+    } catch (e) {
+      const attempts = row.processing_attempts + 1;
+      const dead = attempts >= WEBHOOK_MAX_ATTEMPTS;
+      await deps.store.updateProviderEvent(row.provider_id, row.event_id, {
+        processing_status: dead ? "dead_lettered" : "failed",
+        processing_attempts: attempts,
+        next_attempt_at: dead ? null : later(5_000 * 2 ** (attempts - 1)),
+        last_error: (e instanceof Error ? e.message : "processing error").slice(0, 300),
+      });
+      return dead ? "dead_lettered" : "failed";
+    }
+  }
+
+  async function applyProviderEvent(row: ProviderEventRow): Promise<{
+    status: ProviderEventStatus;
+    detail: Record<string, unknown>;
+    link: { merchant_id: string; environment: string; payment_id: string; attempt_id: string };
+  }> {
+    const baseKey = row.provider_operation_key.replace(/:resume$/, "");
+    const match = await deps.store.findAttemptByProviderKey(baseKey);
+    if (!match) throw new Error(`no attempt for provider operation key (${row.provider_id})`);
+    const { attempt, scope } = match;
+    if (attempt.processor_id !== row.provider_id)
+      throw new Error("event provider does not own this attempt");
+    const p = await loadPayment(scope, attempt.payment_id);
+    const link = { ...scope, payment_id: p.payment_id, attempt_id: attempt.attempt_id };
+    const payload = row.payload as unknown as ProviderEventBody;
+    const decision = decideEvent({
+      type: row.event_type,
+      provider_status: payload.status,
+      sequence: row.sequence,
+      last_processed_sequence: await deps.store.maxProcessedSequence(
+        row.provider_id,
+        row.provider_reference,
+      ),
+      payment_status: p.status,
+      is_active_attempt: p.active_attempt_id === attempt.attempt_id,
+      attempt_status: attempt.status,
+    });
+    const detail: Record<string, unknown> = {
+      decision: decision.action,
+      payment_status_before: p.status,
+    };
+    const evDetail = {
+      provider_event_id: row.event_id,
+      attempt_id: attempt.attempt_id,
+      via: "webhook",
+    };
+    switch (decision.action) {
+      case "defer":
+        throw new Error(`deferred: ${decision.why}`);
+      case "ignore_stale":
+        return { status: "ignored_stale", detail: { ...detail, why: decision.why }, link };
+      case "ignore_unsupported":
+        return { status: "ignored_unsupported", detail: { ...detail, why: decision.why }, link };
+      case "ignore_already_applied":
+        return {
+          status: "ignored_already_applied",
+          detail: { ...detail, why: decision.why },
+          link,
+        };
+      case "conflict": {
+        // Contradicting evidence: ask the provider, record both, change nothing automatically.
+        let lookup: unknown = "unavailable";
+        try {
+          const st = await processorFor(attempt.processor_id).getPaymentStatus(
+            attempt.provider_operation_key,
+          );
+          lookup =
+            st.lookup === "ok" && st.found ? { status: st.status, definitive: st.definitive } : st;
+        } catch {
+          /* lookup failure is itself recorded */
+        }
+        return {
+          status: "conflict",
+          detail: { ...detail, why: decision.why, status_lookup: lookup },
+          link,
+        };
+      }
+      case "update_attempt_only":
+        await deps.store.updateAttempt(
+          attempt.attempt_id,
+          {
+            status: decision.resolved,
+            raw_code: payload.raw_code,
+            provider_reference: row.provider_reference,
+          },
+          now(),
+        );
+        return {
+          status: "applied",
+          detail: { ...detail, applied: `attempt:${decision.resolved}` },
+          link,
+        };
+      case "resolve_unknown": {
+        const after = await resolveUnknown(scope, p, attempt, decision.resolved, {
+          provider_status: payload.status,
+          provider_reference: row.provider_reference,
+          raw_code: payload.raw_code,
+          source: "provider_webhook",
+          how: "webhook",
+        });
+        return {
+          status: "applied",
+          detail: { ...detail, applied: `${p.status}->${after.status}` },
+          link,
+        };
+      }
+      case "capture_succeeded": {
+        const after = await move(
+          scope,
+          p,
+          "capture_succeeded",
+          "provider_webhook",
+          null,
+          evDetail,
+          {
+            amount_captured_minor: payload.amount_captured_minor,
+          },
+        );
+        if (!after) throw new Error("payment changed concurrently");
+        await deps.store.resolveUnresolvedFor(scope, p.payment_id, "webhook_captured", now());
+        return {
+          status: "applied",
+          detail: { ...detail, applied: "capture_pending->captured" },
+          link,
+        };
+      }
+      case "cancel_succeeded": {
+        const after = await move(scope, p, "cancel_succeeded", "provider_webhook", null, evDetail);
+        if (!after) throw new Error("payment changed concurrently");
+        await deps.store.resolveUnresolvedFor(scope, p.payment_id, "webhook_voided", now());
+        return {
+          status: "applied",
+          detail: { ...detail, applied: "cancel_pending->cancelled" },
+          link,
+        };
+      }
+    }
+  }
+
+  async function processDueEvents(limit = 200): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const row of await deps.store.listDueProviderEvents(now(), limit)) {
+      const st = await processProviderEvent(row);
+      out[st] = (out[st] ?? 0) + 1;
+    }
+    return out;
+  }
+
+  /**
+   * Re-run processing of a stored event (developer tooling). Only failed, dead-lettered or
+   * conflict events are re-run; applied/ignored events are returned unchanged (idempotent).
+   */
+  async function replayEvent(provider: ProviderId, eventId: string) {
+    const row = await deps.store.getProviderEvent(provider, eventId);
+    if (!row) return { replayed: false, reason: "not_found" as const };
+    if (!["failed", "dead_lettered", "conflict"].includes(row.processing_status)) {
+      return {
+        replayed: false,
+        reason: "already_final" as const,
+        processing_status: row.processing_status,
+      };
+    }
+    await deps.store.updateProviderEvent(provider, eventId, {
+      processing_status: "received",
+      next_attempt_at: null,
+      processing_attempts: 0,
+    });
+    const status = await processProviderEvent({
+      ...row,
+      processing_status: "received",
+      processing_attempts: 0,
+    });
+    return { replayed: true, processing_status: status };
+  }
+
+  /** One scheduler pass (M6): events, recovery, breaker timers, health aggregates. */
+  async function tick() {
+    const events = await processDueEvents();
+    const recovery = await recover();
+    deps.health?.tick();
+    await flushHealth();
+    const minutes = deps.health?.drainMinutes() ?? [];
+    if (minutes.length) await deps.store.insertHealthWindows(minutes);
+    return { events, recovery, health_windows: minutes.length };
   }
 
   async function getPayment(req: Request, ctx: Ctx, id: string): Promise<Response> {
@@ -1088,6 +1504,7 @@ export function createPaymentService(deps: ApiDeps): {
           tie_break_rule: d.tie_break_rule,
           selection_propensity: d.selection_propensity,
           retry: d.retry,
+          health: d.health,
           versions: {
             policy: d.policy_version,
             capabilities: d.registry_version,
@@ -1546,6 +1963,11 @@ export function createPaymentService(deps: ApiDeps): {
     };
     try {
       const path = new URL(req.url).pathname.replace(/\/+$/, "");
+      const hook = /^\/api\/v1\/webhooks\/providers\/([A-Za-z0-9_]+)$/.exec(path);
+      if (hook) {
+        if (req.method === "POST") return await receiveWebhook(req, ctx, hook[1]!);
+        throw new ApiError(405, "method_not_allowed", `${req.method} not allowed here`);
+      }
       const m =
         /^\/api\/v1\/payments(?:\/([A-Za-z0-9_]+)(?:\/(attempts|capture|cancel|authentication))?)?$/.exec(
           path,
@@ -1585,7 +2007,7 @@ export function createPaymentService(deps: ApiDeps): {
     }
   }
 
-  return { handle, recover };
+  return { handle, recover, tick, processDueEvents, replayEvent };
 }
 
 /** Next.js / test entry point: the HTTP handler only. */

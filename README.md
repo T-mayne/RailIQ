@@ -15,15 +15,16 @@ with evidence.
 
 ## Status
 
-| Milestone | Scope                                                                    | Status                         |
-| --------- | ------------------------------------------------------------------------ | ------------------------------ |
-| M1        | Docs, project setup, synthetic world, generator, adapter contract, PSP A | Complete (committed)           |
-| M2        | PSP B and C, event delivery, scenario library, simulator QA              | Complete (committed)           |
-| M3        | Next.js, Postgres migrations, state machine, payments API, idempotency   | Complete (committed)           |
-| M4        | Eligibility, pricing, approval estimator, decision evidence              | Complete (committed)           |
-| **M5**    | Strategies, policies, one retry, authentication, leases and recovery     | **Complete — awaiting review** |
-| M6–M8     | Health, UI, experiments (V1)                                             | Planned                        |
-| M9–M14    | ML, adaptation, Stripe sandbox, reconciliation, Copilot, deploy (V2)     | Planned                        |
+| Milestone | Scope                                                                       | Status                         |
+| --------- | --------------------------------------------------------------------------- | ------------------------------ |
+| M1        | Docs, project setup, synthetic world, generator, adapter contract, PSP A    | Complete (committed)           |
+| M2        | PSP B and C, event delivery, scenario library, simulator QA                 | Complete (committed)           |
+| M3        | Next.js, Postgres migrations, state machine, payments API, idempotency      | Complete (committed)           |
+| M4        | Eligibility, pricing, approval estimator, decision evidence                 | Complete (committed)           |
+| M5        | Strategies, policies, one retry, authentication, leases and recovery        | Complete (committed)           |
+| **M6**    | Health metrics, circuit breakers, webhook ingestion, scheduler, outage demo | **Complete — awaiting review** |
+| M7–M8     | UI, experiments (V1)                                                        | Planned                        |
+| M9–M14    | ML, adaptation, Stripe sandbox, reconciliation, Copilot, deploy (V2)        | Planned                        |
 
 See [docs/BUILD_ROADMAP.md](docs/BUILD_ROADMAP.md) and
 [docs/REQUIREMENTS_TRACEABILITY.md](docs/REQUIREMENTS_TRACEABILITY.md).
@@ -86,6 +87,9 @@ npm run smoke      # (second terminal) end-to-end calls against the running serv
 npm run policy -- list            # M5: routing policy versions (create / activate / rollback)
 npm run recover                   # M5: run recovery once on the running server
 npm run report:duplicates         # M5: attempted vs prevented vs actual duplicates
+npm run health                    # M6: breaker states + recent transitions (--outage psp_a | --clear: simulation only)
+npm run events -- list|dead|replay  # M6: provider webhook events
+npm run demo:outage               # M6: scripted PSP A outage, 4 arms -> docs/reports/OUTAGE_DEMO_M6.md
 ```
 
 ```bash

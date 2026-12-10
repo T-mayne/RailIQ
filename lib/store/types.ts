@@ -139,6 +139,8 @@ export interface RoutingDecisionRow {
   attempt_context: "first_attempt" | "retry";
   /** For retries: the failed attempt and the retry-table reason that allowed it. */
   retry: unknown;
+  /** M6: per-processor health check at decision time (breaker states, probe, block reason). */
+  health: unknown;
   created_at: string;
 }
 
@@ -148,7 +150,7 @@ export interface PaymentEventRow {
   type: PaymentEvent | "created";
   previous_status: PaymentStatus | null;
   new_status: PaymentStatus;
-  source: "api" | "provider_result" | "status_verification" | "recovery";
+  source: "api" | "provider_result" | "status_verification" | "recovery" | "provider_webhook";
   correlation_id: string | null;
   detail: Record<string, unknown>;
   occurred_at: string;
@@ -224,6 +226,93 @@ export class DuplicateOrderError extends Error {
     super(`Order ${order_id} already has a payment`);
     this.name = "DuplicateOrderError";
   }
+}
+
+export type ProviderEventStatus =
+  | "received"
+  | "applied"
+  | "ignored_already_applied"
+  | "ignored_stale"
+  | "ignored_unsupported"
+  | "conflict"
+  | "failed"
+  | "dead_lettered";
+
+/** A provider webhook event, durably received before acknowledgement (M6). */
+export interface ProviderEventRow {
+  provider_id: ProviderId;
+  event_id: string;
+  event_type: string;
+  provider_reference: string;
+  provider_operation_key: string;
+  sequence: number;
+  /** Allow-listed, redacted copy of the payload. */
+  payload: Record<string, unknown>;
+  received_at: string;
+  signature_timestamp: string;
+  delivery_count: number;
+  merchant_id: string | null;
+  environment: string | null;
+  payment_id: string | null;
+  attempt_id: string | null;
+  processing_status: ProviderEventStatus;
+  processing_attempts: number;
+  next_attempt_at: string | null;
+  last_error: string | null;
+  detail: Record<string, unknown>;
+  processed_at: string | null;
+}
+export type ProviderEventPatch = Partial<
+  Pick<
+    ProviderEventRow,
+    | "merchant_id"
+    | "environment"
+    | "payment_id"
+    | "attempt_id"
+    | "processing_status"
+    | "processing_attempts"
+    | "next_attempt_at"
+    | "last_error"
+    | "detail"
+    | "processed_at"
+  >
+>;
+
+export interface WebhookRejectionRow {
+  rejection_id: string;
+  provider_id: string;
+  reason: string;
+  received_at: string;
+}
+
+export interface BreakerEventRow {
+  event_id: string;
+  processor_id: ProviderId;
+  account_id: string;
+  region: string;
+  scope: string;
+  config_version: string;
+  from: string;
+  to: string;
+  reason: string;
+  window: unknown;
+  cooldown_ms: number;
+  occurred_at: string;
+}
+
+export interface HealthWindowRow {
+  processor_id: ProviderId;
+  account_id: string;
+  region: string;
+  scope: string;
+  minute: string;
+  requests: number;
+  technical: number;
+  timeouts: number;
+  issuer_declines: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  p99_ms: number | null;
 }
 
 export interface PaymentStore {
@@ -303,6 +392,32 @@ export interface PaymentStore {
 
   insertRoutingDecision(row: RoutingDecisionRow): Promise<void>;
   listRoutingDecisions(scope: Scope, paymentId: string): Promise<RoutingDecisionRow[]>;
+
+  /** Attempt by provider operation key, with its payment's scope (webhook matching). */
+  findAttemptByProviderKey(key: string): Promise<{ attempt: AttemptRow; scope: Scope } | null>;
+
+  // ---- M6: provider events (webhooks), breaker transitions, health windows
+  /** Insert, or on (provider, event_id) conflict increment delivery_count and return the existing row. */
+  insertProviderEvent(row: ProviderEventRow): Promise<{ inserted: boolean; row: ProviderEventRow }>;
+  getProviderEvent(provider: ProviderId, eventId: string): Promise<ProviderEventRow | null>;
+  updateProviderEvent(
+    provider: ProviderId,
+    eventId: string,
+    patch: ProviderEventPatch,
+  ): Promise<void>;
+  listProviderEvents(filter: {
+    statuses?: ProviderEventStatus[];
+    limit: number;
+  }): Promise<ProviderEventRow[]>;
+  /** received/failed events whose next attempt is due. */
+  listDueProviderEvents(now: string, limit: number): Promise<ProviderEventRow[]>;
+  /** Highest sequence already processed (applied / already applied / conflict) for a reference; 0 if none. */
+  maxProcessedSequence(provider: ProviderId, reference: string): Promise<number>;
+  recordWebhookRejection(row: WebhookRejectionRow): Promise<void>;
+  countWebhookRejections(): Promise<Record<string, number>>;
+  insertBreakerEvents(rows: BreakerEventRow[]): Promise<void>;
+  listBreakerEvents(limit: number): Promise<BreakerEventRow[]>;
+  insertHealthWindows(rows: HealthWindowRow[]): Promise<void>;
 
   insertCapture(row: CaptureRow): Promise<void>;
   updateCapture(

@@ -127,6 +127,16 @@ M1 already provides the building blocks: normalized reasons + failure classes in
 contract, the `unknown → verify` recorder path, and tests proving `not_found` is never
 treated as failure.
 
+## 7a. Health gating (M6, ADR-031)
+
+Order of operations per routing evaluation: eligibility and mandatory rules → **health check
+per processor** (breaker states for `account|region` and `account|*`, ramp admission by payment
+id hash) → scoring of remaining candidates → strategy. A blocked processor is listed among the
+exclusions as `health_blocked` with the breaker evidence, so the decision record explains why a
+cheaper or likelier route was not used. Retry alternatives pass the same check. Probes are
+reserved synchronously when the route is chosen, so concurrent payments cannot all probe a
+half-open processor. Breakers gate new authorizations only.
+
 ## 8. Adaptive routing (V2/V3)
 
 Controlled epsilon-greedy exploration (e.g. preferred 90%, alternatives 5% each, configurable

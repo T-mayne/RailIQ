@@ -34,7 +34,10 @@
     "score": "tsx scripts/score.ts",
     "policy": "tsx scripts/policy.ts",
     "recover": "tsx scripts/recover.ts",
-    "report:duplicates": "tsx scripts/report-duplicates.ts"
+    "report:duplicates": "tsx scripts/report-duplicates.ts",
+    "health": "tsx scripts/health.ts",
+    "events": "tsx scripts/events.ts",
+    "demo:outage": "tsx scripts/outage-demo.ts"
   },
   "dependencies": {
     "next": "16.5.1",

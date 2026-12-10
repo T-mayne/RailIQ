@@ -29,7 +29,14 @@ describe("test API keys", () => {
 
 describe("server environment", () => {
   it("defaults to simulation and accepts a local database URL", () => {
-    expect(loadServerEnv({})).toEqual({ RAILIQ_ENVIRONMENT: "simulation" });
+    expect(loadServerEnv({})).toEqual({
+      RAILIQ_ENVIRONMENT: "simulation",
+      RAILIQ_WORKER_INTERVAL_MS: 5_000,
+    });
+    expect(loadServerEnv({ RAILIQ_WORKER_INTERVAL_MS: "0" }).RAILIQ_WORKER_INTERVAL_MS).toBe(0);
+    expect(() => loadServerEnv({ RAILIQ_SIM_WEBHOOK_SECRET: "whsec_live_x" })).toThrow(
+      /RAILIQ_SIM_WEBHOOK_SECRET/,
+    );
     expect(
       loadServerEnv({ DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:54322/postgres" })
         .DATABASE_URL,

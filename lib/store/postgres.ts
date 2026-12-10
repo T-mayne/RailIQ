@@ -1,10 +1,17 @@
 import postgres from "postgres";
+import type { ProviderId } from "../payments/types.ts";
 import type { RoutingPolicyRow } from "../policies/policy.ts";
 import {
   DuplicateOrderError,
   type GuardEventKind,
   type GuardEventRow,
   type UnresolvedRow,
+  type BreakerEventRow,
+  type HealthWindowRow,
+  type ProviderEventPatch,
+  type ProviderEventRow,
+  type ProviderEventStatus,
+  type WebhookRejectionRow,
   type ApiKeyRow,
   type AttemptPatch,
   type AttemptRow,
@@ -79,6 +86,31 @@ function toAttempt(r: Row): AttemptRow {
   };
 }
 
+function toProviderEvent(r: Row): ProviderEventRow {
+  return {
+    provider_id: r.provider_id as ProviderId,
+    event_id: r.event_id as string,
+    event_type: r.event_type as string,
+    provider_reference: r.provider_reference as string,
+    provider_operation_key: r.provider_operation_key as string,
+    sequence: num(r.sequence),
+    payload: r.payload as Record<string, unknown>,
+    received_at: iso(r.received_at),
+    signature_timestamp: iso(r.signature_timestamp),
+    delivery_count: num(r.delivery_count),
+    merchant_id: (r.merchant_id as string | null) ?? null,
+    environment: (r.environment as string | null) ?? null,
+    payment_id: (r.payment_id as string | null) ?? null,
+    attempt_id: (r.attempt_id as string | null) ?? null,
+    processing_status: r.processing_status as ProviderEventStatus,
+    processing_attempts: num(r.processing_attempts),
+    next_attempt_at: r.next_attempt_at == null ? null : iso(r.next_attempt_at),
+    last_error: (r.last_error as string | null) ?? null,
+    detail: r.detail as Record<string, unknown>,
+    processed_at: r.processed_at == null ? null : iso(r.processed_at),
+  };
+}
+
 function toDecision(r: Row): RoutingDecisionRow {
   return {
     decision_id: r.decision_id as string,
@@ -97,6 +129,7 @@ function toDecision(r: Row): RoutingDecisionRow {
     excluded: r.excluded,
     attempt_context: r.attempt_context as RoutingDecisionRow["attempt_context"],
     retry: r.retry ?? null,
+    health: r.health ?? null,
     created_at: iso(r.created_at),
   };
 }
@@ -268,7 +301,7 @@ export class PostgresPaymentStore implements PaymentStore {
         }
       });
     } catch (e) {
-      if (isUniqueViolation(e, "payments_merchant_id_environment_order_id_key")) {
+      if (isUniqueViolation(e, "payments_order_executed_idx")) {
         throw new DuplicateOrderError(row.order_id);
       }
       throw e;
@@ -356,13 +389,15 @@ export class PostgresPaymentStore implements PaymentStore {
     await this.sql`
       insert into routing_decisions (decision_id, payment_id, attempt_id, strategy, policy_version,
         registry_version, pricing_book, model_version, fx_snapshot_id, selected_processor,
-        tie_break_rule, selection_propensity, candidates, excluded, attempt_context, retry, created_at)
+        tie_break_rule, selection_propensity, candidates, excluded, attempt_context, retry, health,
+        created_at)
       values (${row.decision_id}, ${row.payment_id}, ${row.attempt_id}, ${row.strategy},
         ${row.policy_version}, ${row.registry_version}, ${row.pricing_book}, ${row.model_version},
         ${row.fx_snapshot_id}, ${row.selected_processor}, ${row.tie_break_rule},
         ${row.selection_propensity}, ${this.sql.json(row.candidates as postgres.JSONValue)},
         ${this.sql.json(row.excluded as postgres.JSONValue)}, ${row.attempt_context},
-        ${row.retry === null ? null : this.sql.json(row.retry as postgres.JSONValue)}, ${row.created_at})`;
+        ${row.retry === null ? null : this.sql.json(row.retry as postgres.JSONValue)},
+        ${row.health == null ? null : this.sql.json(row.health as postgres.JSONValue)}, ${row.created_at})`;
   }
 
   async listRoutingDecisions(scope: Scope, paymentId: string): Promise<RoutingDecisionRow[]> {
@@ -557,11 +592,154 @@ export class PostgresPaymentStore implements PaymentStore {
          group by a.payment_id having count(*) > 1) x) as payments_multi_authorized,
       (select count(*)::int from (select order_id from payments
          where merchant_id = ${scope.merchant_id} and environment = ${scope.environment}
+           and not (status = 'failed' and active_attempt_id is null)
          group by order_id having count(*) > 1) y) as orders_multi_payment`;
     return {
       payments_multi_authorized: r!.payments_multi_authorized as number,
       orders_multi_payment: r!.orders_multi_payment as number,
     };
+  }
+
+  async findAttemptByProviderKey(
+    key: string,
+  ): Promise<{ attempt: AttemptRow; scope: Scope } | null> {
+    const [r] = await this.sql`
+      select a.*, p.merchant_id as scope_merchant, p.environment as scope_environment
+      from payment_attempts a join payments p using (payment_id)
+      where a.provider_operation_key = ${key}`;
+    if (!r) return null;
+    return {
+      attempt: toAttempt(r),
+      scope: {
+        merchant_id: r.scope_merchant as string,
+        environment: r.scope_environment as Scope["environment"],
+      },
+    };
+  }
+
+  async insertProviderEvent(
+    row: ProviderEventRow,
+  ): Promise<{ inserted: boolean; row: ProviderEventRow }> {
+    const inserted = await this.sql`
+      insert into provider_events (provider_id, event_id, event_type, provider_reference,
+        provider_operation_key, sequence, payload, received_at, signature_timestamp, delivery_count,
+        merchant_id, environment, payment_id, attempt_id, processing_status, processing_attempts,
+        next_attempt_at, last_error, detail, processed_at)
+      values (${row.provider_id}, ${row.event_id}, ${row.event_type}, ${row.provider_reference},
+        ${row.provider_operation_key}, ${row.sequence}, ${this.sql.json(row.payload as postgres.JSONValue)},
+        ${row.received_at}, ${row.signature_timestamp}, ${row.delivery_count}, ${row.merchant_id},
+        ${row.environment}, ${row.payment_id}, ${row.attempt_id}, ${row.processing_status},
+        ${row.processing_attempts}, ${row.next_attempt_at}, ${row.last_error},
+        ${this.sql.json(row.detail as postgres.JSONValue)}, ${row.processed_at})
+      on conflict (provider_id, event_id) do nothing
+      returning *`;
+    if (inserted.length) return { inserted: true, row: toProviderEvent(inserted[0]!) };
+    const [existing] = await this.sql`
+      update provider_events set delivery_count = delivery_count + 1
+      where provider_id = ${row.provider_id} and event_id = ${row.event_id} returning *`;
+    return { inserted: false, row: toProviderEvent(existing!) };
+  }
+
+  async getProviderEvent(provider: ProviderId, eventId: string): Promise<ProviderEventRow | null> {
+    const [r] = await this.sql`select * from provider_events
+      where provider_id = ${provider} and event_id = ${eventId}`;
+    return r ? toProviderEvent(r) : null;
+  }
+
+  async updateProviderEvent(
+    provider: ProviderId,
+    eventId: string,
+    patch: ProviderEventPatch,
+  ): Promise<void> {
+    const cols = Object.keys(patch) as Array<keyof ProviderEventPatch>;
+    if (!cols.length) return;
+    const values: Record<string, unknown> = { ...patch };
+    if (patch.detail) values.detail = this.sql.json(patch.detail as postgres.JSONValue);
+    const r = await this.sql`update provider_events set ${this.sql(values as Row, cols)}
+      where provider_id = ${provider} and event_id = ${eventId}`;
+    if (r.count !== 1) throw new Error(`Unknown provider event ${provider}:${eventId}`);
+  }
+
+  async listProviderEvents(filter: {
+    statuses?: ProviderEventStatus[];
+    limit: number;
+  }): Promise<ProviderEventRow[]> {
+    const rows = filter.statuses
+      ? await this
+          .sql`select * from provider_events where processing_status in ${this.sql(filter.statuses)}
+          order by received_at, event_id limit ${filter.limit}`
+      : await this
+          .sql`select * from provider_events order by received_at, event_id limit ${filter.limit}`;
+    return rows.map(toProviderEvent);
+  }
+
+  async listDueProviderEvents(now: string, limit: number): Promise<ProviderEventRow[]> {
+    const rows = await this.sql`select * from provider_events
+      where processing_status in ('received', 'failed') and (next_attempt_at is null or next_attempt_at <= ${now})
+      order by received_at, event_id limit ${limit}`;
+    return rows.map(toProviderEvent);
+  }
+
+  async maxProcessedSequence(provider: ProviderId, reference: string): Promise<number> {
+    const [r] = await this.sql`select coalesce(max(sequence), 0)::int as m from provider_events
+      where provider_id = ${provider} and provider_reference = ${reference}
+        and processing_status in ('applied', 'ignored_already_applied', 'conflict')`;
+    return num(r!.m);
+  }
+
+  async recordWebhookRejection(row: WebhookRejectionRow): Promise<void> {
+    await this.sql`insert into webhook_rejections ${this.sql(row as unknown as Row)}`;
+  }
+
+  async countWebhookRejections(): Promise<Record<string, number>> {
+    const rows = await this
+      .sql`select reason, count(*)::int as n from webhook_rejections group by reason`;
+    return Object.fromEntries(rows.map((r) => [r.reason as string, num(r.n)]));
+  }
+
+  async insertBreakerEvents(rows: BreakerEventRow[]): Promise<void> {
+    if (!rows.length) return;
+    await this.sql`insert into circuit_breaker_events ${this.sql(
+      rows.map((r) => ({
+        event_id: r.event_id,
+        processor_id: r.processor_id,
+        account_id: r.account_id,
+        region: r.region,
+        scope: r.scope,
+        config_version: r.config_version,
+        from_state: r.from,
+        to_state: r.to,
+        reason: r.reason,
+        window_counts: this.sql.json(r.window as postgres.JSONValue),
+        cooldown_ms: r.cooldown_ms,
+        occurred_at: r.occurred_at,
+      })),
+    )}`;
+  }
+
+  async listBreakerEvents(limit: number): Promise<BreakerEventRow[]> {
+    const rows = await this
+      .sql`select * from circuit_breaker_events order by occurred_at desc, event_id limit ${limit}`;
+    return rows.map((r) => ({
+      event_id: r.event_id as string,
+      processor_id: r.processor_id as ProviderId,
+      account_id: r.account_id as string,
+      region: r.region as string,
+      scope: r.scope as string,
+      config_version: r.config_version as string,
+      from: r.from_state as string,
+      to: r.to_state as string,
+      reason: r.reason as string,
+      window: r.window_counts,
+      cooldown_ms: num(r.cooldown_ms),
+      occurred_at: iso(r.occurred_at),
+    }));
+  }
+
+  async insertHealthWindows(rows: HealthWindowRow[]): Promise<void> {
+    if (!rows.length) return;
+    await this.sql`insert into health_windows ${this.sql(rows as unknown as Row[])}
+      on conflict (scope, minute) do nothing`;
   }
 
   async insertCapture(row: CaptureRow): Promise<void> {

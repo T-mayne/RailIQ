@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
+import { BREAKER_V1, type BreakerConfig } from "../../lib/health/breaker.ts";
+import { HealthMonitor } from "../../lib/health/monitor.ts";
+import { EventDeliveryChannel, type DeliveryEnvelope } from "../../simulator/events/delivery.ts";
+import type { ConditionWindow } from "../../simulator/scenarios/scenario.ts";
 import {
   createPaymentService,
+  type PaymentService,
   SimulatedCrash,
   type FaultPoint,
   type RecoverySummary,
@@ -62,7 +67,8 @@ async function seedPostgres(
   try {
     await sql`truncate merchants, api_keys, customers, credentials, payments, payment_attempts,
       payment_events, captures, operations, audit_logs, routing_decisions, routing_policies,
-      unresolved_operations, idempotency_guard_events restart identity cascade`;
+      unresolved_operations, idempotency_guard_events, provider_events, webhook_rejections,
+      circuit_breaker_events, health_windows restart identity cascade`;
     for (const m of [NOVA, OTHER]) {
       await sql`insert into merchants (merchant_id, name, margin_bps, config_version)
         values (${m.merchant_id}, ${m.merchant_id}, 3000, 'test')`;
@@ -135,7 +141,18 @@ export interface HarnessOptions {
   model?: EstimatorModel;
   /** Active policy for NOVA; null = no policy (built-in default applies). */
   policy?: PolicyDraft | null;
+  /** M6: enable health monitoring + circuit breakers (optionally with a custom config). */
+  health?: boolean | BreakerConfig;
+  /** M6: scenario windows (outages, degradation) for the simulated providers. */
+  windows?: ConditionWindow[];
 }
+
+/** Synthetic webhook signing secrets used by the harness (not real credentials). */
+export const TEST_WEBHOOK_SECRETS: Record<ProviderId, string> = {
+  psp_a: "whsec_test_psp_a_synthetic",
+  psp_b: "whsec_test_psp_b_synthetic",
+  psp_c: "whsec_test_psp_c_synthetic",
+};
 
 export interface Harness {
   handler: (req: Request) => Promise<Response>;
@@ -153,6 +170,12 @@ export interface Harness {
   /** Make the next created payment use this id (so injections can target it). */
   nextPaymentId(id: string): void;
   inject(paymentId: string, provider: ProviderId | "*", injection: Injection): void;
+  service: PaymentService;
+  health: HealthMonitor | null;
+  /** Simulated webhook delivery channels (delays, duplicates, reordering) per provider. */
+  channels: Record<ProviderId, EventDeliveryChannel>;
+  /** Deliver every webhook due now through the real HTTP handler. */
+  deliverWebhooks(): Promise<Array<{ envelope: DeliveryEnvelope; status: number; body: unknown }>>;
   close(): Promise<void>;
 }
 
@@ -196,6 +219,7 @@ export async function makeHarness(
     version: "api-test.v1",
     seed: 42,
     injections: {},
+    windows: o.windows ?? [],
   };
   const world = new HiddenWorld(scenario, SYNTHETIC_FX_V1, pop.credentials);
   const processors = {
@@ -207,6 +231,19 @@ export async function makeHarness(
   let counter = 0;
   if (policy) await store.insertPolicy(policyRow(NOVA, 1, policy, "active"));
   let armed: { point: FaultPoint; remaining: number } | null = null;
+  const health = o.health
+    ? new HealthMonitor(
+        clock,
+        o.health === true ? BREAKER_V1 : o.health,
+        (pid) => `acct_nova_${pid}`,
+      )
+    : null;
+  const channels = Object.fromEntries(
+    (Object.keys(processors) as ProviderId[]).map((pid) => [
+      pid,
+      new EventDeliveryChannel(processors[pid], scenario, clock, TEST_WEBHOOK_SECRETS[pid]),
+    ]),
+  ) as Record<ProviderId, EventDeliveryChannel>;
   const service = createPaymentService({
     store,
     processors,
@@ -222,6 +259,8 @@ export async function makeHarness(
         ? queued.shift()!
         : `${prefix}_t${(++counter).toString(36)}${randomUUID().slice(0, 8)}`,
     customerAuthentication: (p, id, succeed) => processors[p].completeAuthentication(id, succeed),
+    ...(health ? { health } : {}),
+    webhookSecrets: TEST_WEBHOOK_SECRETS,
     faults: (point) => {
       if (armed && armed.point === point && --armed.remaining === 0) {
         armed = null;
@@ -231,8 +270,33 @@ export async function makeHarness(
   });
   const handler = service.handle;
 
+  const deliverWebhooks = async () => {
+    const out: Array<{ envelope: DeliveryEnvelope; status: number; body: unknown }> = [];
+    const due = (Object.keys(channels) as ProviderId[])
+      .flatMap((pid) => channels[pid].deliverDue())
+      .sort(
+        (a, b) =>
+          a.deliver_at.localeCompare(b.deliver_at) || a.delivery_id.localeCompare(b.delivery_id),
+      );
+    for (const envelope of due) {
+      const res = await handler(
+        new Request(`http://test/api/v1/webhooks/providers/${envelope.provider_id}`, {
+          method: "POST",
+          headers: envelope.headers,
+          body: envelope.raw_body,
+        }),
+      );
+      out.push({ envelope, status: res.status, body: await res.json() });
+    }
+    return out;
+  };
+
   return {
     handler,
+    service,
+    health,
+    channels,
+    deliverWebhooks,
     recover: service.recover,
     crashAt: (point, occurrence = 1) => {
       armed = { point, remaining: occurrence };

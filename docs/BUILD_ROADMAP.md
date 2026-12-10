@@ -10,8 +10,8 @@ schedule slips, publish scoped V1 and keep remaining milestones explicit — nev
 | M2  | PSP B & C through the shared contract suite; signed provider event outbox with duplication/reordering; scenario library (outage, partial degradation, latency, drift, fee change, correlated outage); simulator QA report | 6–7         | V1      | Week-1 gate: three independent providers reproduce seeded outcomes incl. lost response; router has no access to hidden model                                                                | Done                        |
 | M3  | Next.js app skeleton + local Postgres (Supabase CLI) migrations; canonical payment state machine; `/api/v1/payments` create/get/attempts/capture/cancel; merchant-API idempotency; test API keys; correlation IDs         | 8–9         | V1      | API creates, authorizes, retrieves, captures and traces a synthetic payment; rejects invalid input/transitions; unresolved status returned correctly                                        | Done (committed 647aee1)    |
 | M4  | Capability registry + exclusions; pricing/FX engine (versioned); bootstrap observations; hierarchical smoothed estimator                                                                                                  | 10–12       | V1      | UK MC scored per eligible provider without executing all; sparse fallback deterministic; no-route and ineligible cases tested                                                               | Done (committed ea79af2)    |
-| M5  | Five strategies + latency demo objective; decision logs; policies (versions); retry policy; three-layer idempotency; concurrency and crash recovery; unresolved queue                                                     | 13–14       | V1      | Week-2 gate: payment routes intelligently, records evidence, survives safe failure cases; no alternate auth after lost response                                                             | **Done — awaiting review**  |
-| M6  | Health metrics + circuit breakers; webhook/event ingestion, dedupe, stale-event protection, replay/dead-letter                                                                                                            | 15–16       | V1      | Breaker opens only on appropriate signals; recovery; idempotent replay; all-route failure returns non-executed status                                                                       | Planned                     |
+| M5  | Five strategies + latency demo objective; decision logs; policies (versions); retry policy; three-layer idempotency; concurrency and crash recovery; unresolved queue                                                     | 13–14       | V1      | Week-2 gate: payment routes intelligently, records evidence, survives safe failure cases; no alternate auth after lost response                                                             | Done (committed 3d1dd43)    |
+| M6  | Health metrics + circuit breakers; webhook/event ingestion, dedupe, stale-event protection, replay/dead-letter                                                                                                            | 15–16       | V1      | Breaker opens only on appropriate signals; recovery; idempotent replay; all-route failure returns non-executed status                                                                       | Done — awaiting review      |
 | M7  | Central metric definitions + analytics; overview; transaction explorer + traces; policy, processor, simulator screens; Playwright                                                                                         | 17–20       | V1      | Every screen on the same API; drill-downs reconcile; no hardcoded KPIs                                                                                                                      | Planned                     |
 | M8  | Experiment lab + CLI runner + reference runs with manifests; security/QA; release docs; tag v1                                                                                                                            | 21          | V1      | Week-3 gate: publishable V1 with actual reproducible results, if tests pass                                                                                                                 | Planned                     |
 | M9  | Point-in-time ML data; logistic regression (scikit-learn); calibration/evaluation; TS inference + parity tests; model governance                                                                                          | 22–25       | V2      | No leakage; calibrated; parity tested; results reported even without uplift                                                                                                                 | Planned                     |
@@ -44,6 +44,141 @@ machine, merchant API v1 (create/get/attempts/capture/cancel), idempotency, test
 static route, migrations with DB-enforced invariants, Next.js shell, OpenAPI conformance, CI
 workflow (written; not yet run, since there is no remote). Details:
 [reports/M3_COMPLETION_REPORT.md](reports/M3_COMPLETION_REPORT.md).
+
+## M6 plan (approved 2026-12-09 as drafted)
+
+Goal (spec §14 steps 14–15): RailIQ **notices when a processor is unhealthy and stops sending it
+new traffic**, then lets it back in gradually. It also **learns about outcomes from provider
+webhooks**, safely: verified, deduplicated, and never allowed to overwrite a later state.
+Recovery and event processing run on a schedule instead of only on demand.
+
+**1. Health metrics** (HEALTH-01, HEALTH-03)
+
+- `lib/health/metrics.ts`: rolling windows (default 60 s, bucketed per 5 s) keyed by
+  processor account × issuer region, plus an account-wide aggregate. Per scope: submitted
+  requests, technical failures, timeouts (unknown outcomes), issuer declines, P50/P95/P99
+  latency.
+- Error rate = (technical failures + timeouts) / submitted. **Issuer declines, capability
+  rejections and customer-action results are never counted as infrastructure failures.**
+- Timing: monotonic wall time for live API calls; virtual (simulated) time for simulator runs
+  and tests, through the existing `Clock`.
+- **Timeout:** a provider response whose simulated latency exceeds `timeout_ms` (default 8 s) is
+  treated as not received, so the outcome is `unknown` (verified like any other unknown). This
+  makes the existing latency-degradation scenarios produce real timeouts.
+
+**2. Circuit breakers** (HEALTH-02, HEALTH-04)
+
+- `lib/health/breaker.ts`: a pure state machine, closed → open → half-open → closed, with a
+  versioned config. Spec defaults: 60 s window, ≥ 30 requests, 5% error threshold, 30 s
+  cooldown, 5 consecutive successful probes to close, probe concurrency 1. Hysteresis: a
+  half-open failure reopens with a doubled cooldown (capped).
+- One breaker per account × region plus one account-wide. A processor is blocked if either is
+  open. A regional incident (e.g. PSP A UK degradation) therefore blocks only that region.
+- **Gradual restore:** after closing, a deterministic ramp (hash of the payment id) admits
+  25% → 50% → 100% of eligible traffic over three windows. Any failure during the ramp reopens.
+- Routing: the existing `healthAllows` gate makes a blocked processor an exclusion
+  (`health_blocked`, with breaker state and scope recorded in the decision). Half-open probes
+  are marked `health_probe` in the decision. The retry alternative must also be healthy.
+- **Breakers never block** verification, status lookups, capture/cancel of existing
+  authorizations, or webhook processing.
+- **All routes blocked:** no attempt is made. The payment ends `failed` with
+  `failure_reason: no_healthy_route` and HTTP **503**, retryable. A payment that failed without
+  any attempt no longer blocks a new payment for the same `order_id` (decision A).
+- Persistence: append-only `circuit_breaker_events` (every transition with its window counts)
+  and `health_windows` (per-minute aggregates for analytics in M7). Breaker state lives in the
+  server process; on restart it starts closed and rebuilds from new traffic. This single-instance
+  limitation is documented.
+
+**3. Webhook ingestion** (EVT-01, EVT-02)
+
+- `POST /api/v1/webhooks/providers/{provider}`, authenticated by the provider's signature, not
+  an API key. It verifies the existing HMAC over the raw body (with replay-window check)
+  against a synthetic signing secret (`RAILIQ_SIM_WEBHOOK_SECRET`, generated by `db:seed`; not a
+  real credential).
+- Durable receipt first: insert into `provider_events`, unique on (provider, event_id), with the
+  payload stored redacted, then acknowledge `200`. A duplicate delivery gets `200` and is counted,
+  but not reapplied. A bad signature gets `401` and is stored only as a counted rejection, without
+  the body.
+- Processing (`lib/events/apply.ts`, pure decision + store transition):
+  - Match by provider operation key or reference to the attempt; events for a non-active
+    attempt update that attempt only.
+  - **Stale protection:** the per-reference `sequence` must be newer than the last applied one,
+    and the implied state must move forward (e.g. `authorization.failed` can never overwrite
+    authorized or captured).
+  - Conflicting evidence → `conflict` status + provider status lookup to decide.
+  - Allowed transitions: unknown/authorizing → authorized | failed | requires_action;
+    capture_pending → captured; cancel_pending → cancelled. Each is applied via CAS with event
+    source `provider_webhook`, and resolves any matching unresolved-queue item.
+  - Processing status: received → applied | ignored_duplicate | ignored_stale | conflict |
+    failed. Temporary errors are retried with backoff; after 5 failures → `dead_lettered`.
+- Local simulation: the simulator's delivery channel (delays, duplicates, reordering, drops) is
+  pumped through **the same HTTP handler** in-process. Tests call the route directly.
+
+**4. Scheduler, replay and tooling** (EVT-03, IDEM-04 follow-up)
+
+- An in-process worker in the server (default every 5 s, configurable, off in tests, which call
+  `tick()`): delivers due simulated webhooks, processes received events, runs `recover()`, and
+  advances breaker timers.
+- CLIs: `npm run events -- list|dead|replay --id` (replay re-runs processing of a stored event,
+  idempotently) and `npm run health` (breaker states, window metrics, recent transitions).
+- Simulation-only controls (admin token): start/stop a scenario window on the running server
+  (`psp_a_outage`, `psp_a_uk_degradation`, `correlated_outage`, latency degradation).
+
+**5. Outage demonstration from real records** (spec §14 demo; decision D)
+
+- `npm run demo:outage` drives the real payment service + in-memory store in virtual time
+  through `psp_a_outage`, for three arms: static_primary (no failover), static_failover (no
+  breaker), and expected_contribution + breaker.
+- It reports traffic share per minute from actual decisions, detection time, time to full
+  recovery, payments affected, unknowns created and recovered, and errors. The output goes to
+  `docs/reports/OUTAGE_DEMO_M6.md` with the scenario version and seed.
+- Numbers are whatever the run produces. Nothing is hard-coded (the spec's 60/25/15 split is
+  illustrative only). This is a single scripted comparison, not the M8 experiment framework.
+
+**6. Database** — migration 4: `provider_events`, `circuit_breaker_events`, `health_windows`; the
+`order_id` uniqueness change for non-executed failures; event source `provider_webhook`; RLS on
+all new tables.
+
+**7. Tests** (memory + Postgres where applicable)
+
+- **Breaker unit:** below-minimum sample never opens; threshold edge (exactly 5%); issuer-decline
+  storm never opens; cooldown → half-open; probe concurrency; probe failure reopens with longer
+  cooldown; 5 successes close; ramp fractions; regional vs account-wide scope.
+- **Health:** percentile math; timeout classification; window expiry.
+- **Routing:** an open breaker excludes `health_blocked` with evidence; retry skips an unhealthy
+  alternative; all routes blocked → 503 non-executed, no attempt, order reusable; verification
+  and capture still work while open.
+- **Webhooks:** valid / tampered / stale-timestamp signature; duplicate delivery applied once;
+  out-of-order (captured then delayed authorized/failed) ignored as stale;
+  `authorization.failed` never overwrites captured; webhook resolves an unknown before the queue
+  does; conflict → status lookup; dead letter after 5 failures and replay; cross-provider
+  spoofing rejected.
+- **Scenarios:** PSP A outage → A's breaker opens within the window, traffic moves to B/C,
+  probes, ramped return; correlated outage → 503s with no attempts; UK-only degradation → only
+  the EU-region breaker opens; a sudden load spike of successes never opens.
+- **Live smoke (extended):** start an outage, observe `health_blocked` decisions, stop it,
+  observe recovery; webhook-driven resolution of a lost response.
+
+**8. Out of scope:** dashboard and processor screens (M7), experiment framework and statistics
+(M8), public status feeds (optional context, not planned), multi-instance shared breaker state
+(V2 hosting), refund/settlement events (V2).
+
+**Decisions for the product owner**
+
+- **A. All routes unhealthy:** recommended — payment `failed` (`no_healthy_route`, 503,
+  retryable) with the order reusable. Alternative: 422 terminal like no-eligible-route (the
+  merchant would need a new order id).
+- **B. Late responses:** recommended — treat a simulated latency over 8 s as a timeout →
+  `unknown`. Alternative: latency only affects metrics, never outcomes.
+- **C. Scheduling:** recommended — an in-process worker every 5 s in the server, with CLIs kept.
+  Alternative: CLI/manual triggers only.
+- **D. Outage demo:** recommended — include the scripted three-arm outage comparison in M6.
+  Alternative: defer all comparisons to M8.
+
+Acceptance gate: breakers open only on appropriate signals and recover gradually; webhook
+verification and deduplication work; a delayed failure cannot corrupt confirmed state; replay
+is idempotent; all-route failure returns a non-executed status — on both stores, plus the
+live smoke run.
 
 ## M5 plan (approved 2026-12-09 as drafted)
 

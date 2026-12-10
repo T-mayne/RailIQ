@@ -8,6 +8,6 @@
     "noEmit": true,
     "plugins": [{ "name": "next" }]
   },
-  "include": ["next-env.d.ts", "app", "server", ".next/types/**/*.ts"],
+  "include": ["next-env.d.ts", "app", "server", "instrumentation.ts", ".next/types/**/*.ts"],
   "exclude": ["node_modules"]
 }
