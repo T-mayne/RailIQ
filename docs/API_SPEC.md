@@ -1,7 +1,7 @@
 # RailIQ — Merchant API Specification
 
 Contract: [openapi/openapi.yaml](openapi/openapi.yaml) (OpenAPI 3.1). Source:
-[spec](spec/MASTER_SPEC.md) §09, §14, §19, §21.
+product brief §09, §14, §19, §21.
 
 **Implementation status (M3):** `POST /payments`, `GET /payments/{id}`,
 `GET /payments/{id}/attempts`, `POST /payments/{id}/capture` and `POST /payments/{id}/cancel` are

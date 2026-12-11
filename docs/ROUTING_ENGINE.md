@@ -1,6 +1,6 @@
 # RailIQ — Routing Engine, Pricing and Retry Specification
 
-Source: [spec](spec/MASTER_SPEC.md) §10–13, §16. **Status: design only — implementation M4–M5
+Source: product brief §10–13, §16. **Status: design only — implementation M4–M5
 (V1), M9–M10 (V2), V3 bandit.** Worked numbers below are the spec's hypothetical examples and
 will become unit-test fixtures.
 

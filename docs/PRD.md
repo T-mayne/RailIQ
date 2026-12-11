@@ -1,7 +1,7 @@
 # RailIQ — Product Requirements Document
 
 Status: living document · Owner: product owner (Rail Analysis Labs) · Source of truth:
-[spec/MASTER_SPEC.md](spec/MASTER_SPEC.md) §01–03, §17, §20–21, §26–27.
+product brief §01–03, §17, §20–21, §26–27.
 
 > All performance, pricing and market numbers in this PRD are **hypothetical** until measured
 > by a reproducible run or validated with customers.

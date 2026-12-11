@@ -1,6 +1,6 @@
 # RailIQ — Simulation Specification
 
-Source: [spec](spec/MASTER_SPEC.md) §05–07, §14, §16. Code: `simulator/`.
+Source: product brief §05–07, §14, §16. Code: `simulator/`.
 
 > Every parameter below is an **invented assumption for a fictional world**. None is a real
 > market statistic or a real provider's performance. PSP A/B/C are fictional.

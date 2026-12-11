@@ -108,8 +108,7 @@ curl -s -X POST http://localhost:3000/api/v1/payments \
 
 ## Demo walkthrough (V1, local)
 
-Everything below runs on your machine against synthetic data (see
-[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) for the three-minute version).
+Everything below runs on your machine against synthetic data.
 
 1. `npm run db:start && npm run db:reset && npm run db:seed` to start the local database and
    create the synthetic merchant, users and a test key.
@@ -156,13 +155,13 @@ docs/         PRD, architecture, specs, ADRs, OpenAPI, traceability, full master
 
 ## Documentation
 
-- [Master specification (verbatim)](docs/spec/MASTER_SPEC.md)
+- [Engineering principles](docs/ENGINEERING_PRINCIPLES.md)
 - [PRD](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Data dictionary](docs/DATA_DICTIONARY.md)
 - [API spec](docs/API_SPEC.md) + [OpenAPI](docs/openapi/openapi.yaml)
 - [Simulation spec](docs/SIMULATION_SPEC.md) · [Routing engine](docs/ROUTING_ENGINE.md)
 - [Experiment methodology](docs/EXPERIMENT_METHODOLOGY.md) · [Security](docs/SECURITY.md) · [Test plan](docs/TEST_PLAN.md)
 - [Build roadmap](docs/BUILD_ROADMAP.md) · [Decisions (ADRs)](docs/DECISIONS.md) · [Traceability](docs/REQUIREMENTS_TRACEABILITY.md)
-- [Milestone 1 report](docs/reports/M1_COMPLETION_REPORT.md) · [Milestone 2 report](docs/reports/M2_COMPLETION_REPORT.md) · [Simulator QA](docs/reports/SIMULATOR_QA_M2.md)
+- [Simulator QA](docs/reports/SIMULATOR_QA_M2.md)
 
 ## Licence
 

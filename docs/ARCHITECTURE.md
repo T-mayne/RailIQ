@@ -1,6 +1,6 @@
 # RailIQ — Architecture
 
-Source: [spec](spec/MASTER_SPEC.md) §03–04, §06, §12–14, §22, §24. Decisions: [DECISIONS.md](DECISIONS.md).
+Source: product brief §03–04, §06, §12–14, §22, §24. Decisions: [DECISIONS.md](DECISIONS.md).
 
 ## 1. Shape: a modular monolith
 

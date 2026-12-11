@@ -4,7 +4,7 @@ import { CountryCode, ProviderId } from "../payments/types.ts";
 
 /**
  * Router-visible merchant configuration. Versioned: any change produces a new version id;
- * historical records keep the version they were produced under (CLAUDE.md rule 8).
+ * historical records keep the version they were produced under (engineering rule 8).
  * All values are HYPOTHETICAL assumptions, not measured data.
  */
 export const MerchantConfig = z.object({

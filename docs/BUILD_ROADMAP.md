@@ -1,6 +1,6 @@
 # RailIQ — Build Roadmap and Milestone Gates
 
-Source: [spec](spec/MASTER_SPEC.md) §25, §29. The five-week plan (75–120 h) is a planning
+Source: product brief §25, §29. The five-week plan (75–120 h) is a planning
 estimate, not a guarantee. Each milestone stops at its gate for product-owner review. If the
 schedule slips, publish scoped V1 and keep remaining milestones explicit — never cut financial safety.
 
@@ -13,7 +13,7 @@ schedule slips, publish scoped V1 and keep remaining milestones explicit — nev
 | M5  | Five strategies + latency demo objective; decision logs; policies (versions); retry policy; three-layer idempotency; concurrency and crash recovery; unresolved queue                                                     | 13–14       | V1      | Week-2 gate: payment routes intelligently, records evidence, survives safe failure cases; no alternate auth after lost response                                                             | Done (committed 3d1dd43)                        |
 | M6  | Health metrics + circuit breakers; webhook/event ingestion, dedupe, stale-event protection, replay/dead-letter                                                                                                            | 15–16       | V1      | Breaker opens only on appropriate signals; recovery; idempotent replay; all-route failure returns non-executed status                                                                       | Done (committed 4d03acd)                        |
 | M7  | Central metric definitions + analytics; overview; transaction explorer + traces; policy, processor, simulator screens; Playwright                                                                                         | 17–20       | V1      | Every screen on the same API; drill-downs reconcile; no hardcoded KPIs                                                                                                                      | M7b done — awaiting review                      |
-| M8  | Experiment lab + CLI runner + reference runs with manifests; security/QA; release docs; tag v1                                                                                                                            | 21          | V1      | Week-3 gate: publishable V1 with actual reproducible results, if tests pass                                                                                                                 | Complete: M8a `1823e84`, M8b + local tag v1.0.0 |
+| M8  | Experiment lab + CLI runner + reference runs with manifests; security/QA; release docs; tag v1                                                                                                                            | 21          | V1      | Week-3 gate: publishable V1 with actual reproducible results, if tests pass                                                                                                                 | Complete: M8a `fc8b818`, M8b + local tag v1.0.0 |
 | M9  | Point-in-time ML data; logistic regression (scikit-learn); calibration/evaluation; TS inference + parity tests; model governance                                                                                          | 22–25       | V2      | No leakage; calibrated; parity tested; results reported even without uplift                                                                                                                 | Planned                                         |
 | M10 | Controlled exploration (epsilon-greedy); drift scenarios; economic comparison + model report                                                                                                                              | 26–28       | V2      | Week-4 gate: adaptation evaluated vs baselines incl. negative cases                                                                                                                         | Planned                                         |
 | M11 | Stripe sandbox adapter (PaymentIntents, test keys only, owner-authorized); lifecycle/webhook tests                                                                                                                        | 29–30       | V2      | Contract suite passes against sandbox; live mode rejected                                                                                                                                   | Planned (needs owner setup)                     |
@@ -35,7 +35,7 @@ Delivered: PSP B and C through the shared contract suite; time-windowed, segment
 scenarios + library; signed at-least-once webhook delivery; world v2 with issuer-local time;
 simulator QA report ([reports/SIMULATOR_QA_M2.md](reports/SIMULATOR_QA_M2.md)), which found and
 fixed a model bug (ADR-011). Deferred: fee-change scenarios → M4 (ADR-014). Details:
-[reports/M2_COMPLETION_REPORT.md](reports/M2_COMPLETION_REPORT.md).
+the private milestone notes.
 
 ## M3 outcome
 
@@ -43,7 +43,7 @@ Delivered and verified on both stores (memory + local Supabase Postgres): canoni
 machine, merchant API v1 (create/get/attempts/capture/cancel), idempotency, test API keys,
 static route, migrations with DB-enforced invariants, Next.js shell, OpenAPI conformance, CI
 workflow (written; not yet run, since there is no remote). Details:
-[reports/M3_COMPLETION_REPORT.md](reports/M3_COMPLETION_REPORT.md).
+the private milestone notes.
 
 ## M7 plan (approved 2026-12-09 as drafted)
 
@@ -579,7 +579,7 @@ training). API decisions persisted on both stores.
 
 **Owner decisions (approved as drafted):** (a) the hypothetical rate card above; (b) bootstrap as a
 separate October request stream; (c) fee-change scenario: PSP B moves from 2.5% to 2.9% on
-2026-11-20. Outcome: [M4 completion report](reports/M4_COMPLETION_REPORT.md).
+2026-11-20. Outcome: M4 completion report (private milestone notes).
 
 ## M3 plan (approved 2026-12-09: Docker + Supabase)
 

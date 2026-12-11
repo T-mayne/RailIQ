@@ -1,6 +1,6 @@
 # RailIQ — Test Plan
 
-Source: [spec](spec/MASTER_SPEC.md) §23. Tools: Vitest (unit/integration), Playwright (E2E,
+Source: product brief §23. Tools: Vitest (unit/integration), Playwright (E2E,
 from M7). CI (from M3, GitHub Actions — not yet created): lint, type-check, unit/integration,
 build, targeted E2E. Skipped tests are reported as skipped, never as passed.
 
@@ -17,7 +17,7 @@ build, targeted E2E. Skipped tests are reported as skipped, never as passed.
 | Attempt recorder | `tests/integration/attempt-recorder.test.ts`                                              | Intent persisted before provider call; adapter exception → unknown (not failure); unknown → verified authorized; `not_found` keeps unknown; raw vs normalized codes; duplicate operation key refused                                                                                                                                                                                                                                                                                                                                                                                 |
 
 Run: `npm test` (or `npm run verify` for the full gate). Results for M1 are in
-[reports/M1_COMPLETION_REPORT.md](reports/M1_COMPLETION_REPORT.md).
+the private milestone notes.
 
 ### Added in M2
 

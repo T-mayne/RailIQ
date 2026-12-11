@@ -26,13 +26,13 @@ no hosted demo. The source is published on GitHub under the MIT licence.
 
 ## Measured results
 
-See `docs/reports/experiments/` and the [M8a report](reports/M8A_COMPLETION_REPORT.md).
+See `docs/reports/experiments/` and the M8a report (private milestone notes).
 These include results unfavourable to RailIQ (A: least-cost beats expected-contribution; B3:
 the breaker does not engage; D: a frozen model loses in a drifting segment).
 
 ## Verification at tag time
 
-See [M8b report §3](reports/M8B_COMPLETION_REPORT.md) for the exact commands and counts.
+See M8b report §3 (private milestone notes) for the exact commands and counts.
 
 ## Not in V1
 
@@ -41,14 +41,14 @@ ML model (M9), adaptive routing (M10), Stripe sandbox (M11), reconciliation (M12
 
 ## History note
 
-Before publishing (2026-12-10) the commit author email was changed to a GitHub noreply address,
-which rewrote every commit hash. Older documents and the experiment manifests (`software.commit`)
-cite pre-rewrite hashes. The manifests are immutable records and were left unchanged. Their
-`source_sha256` still identifies the exact source. Mapping:
+Before publishing (2026-12-10) the history was rewritten twice: the author email changed to a
+GitHub noreply address, and owner-only notes were removed. Every commit hash changed. The
+experiment manifests (`software.commit`) cite pre-rewrite hashes; they are immutable records and
+were left unchanged. Their `source_sha256` still identifies the exact source. Mapping:
 
-| Milestone | Old hash       | New hash  |
-| --------- | -------------- | --------- |
-| M1        | `105edb7`      | `f3f6e23` |
-| M6        | `4d03acd`      | `2acd118` |
-| M7        | `c651eeeb03e5` | `adc6304` |
-| M8a       | `8967ab0`      | `1823e84` |
+| Milestone | Manifest / old hash | Published hash |
+| --------- | ------------------- | -------------- |
+| M1        | `105edb7`           | `1ecada4`      |
+| M6        | `4d03acd`           | `67674c5`      |
+| M7        | `c651eeeb03e5`      | `d0a4b04`      |
+| M8a       | `8967ab0`           | `fc8b818`      |

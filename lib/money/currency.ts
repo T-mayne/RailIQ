@@ -1,7 +1,7 @@
 /**
  * Currency registry and integer minor-unit money helpers.
  *
- * Rules (CLAUDE.md rule 2):
+ * Rules (engineering rule 2):
  *  - Money is always an integer count of the currency's minor unit (cents, pence, paise...).
  *  - Exponents differ by currency; never assume two decimals.
  *  - Rounding is explicit: HALF_UP (away from zero on .5) unless stated otherwise.

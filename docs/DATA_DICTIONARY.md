@@ -1,6 +1,6 @@
 # RailIQ — Data Dictionary
 
-Source: [spec](spec/MASTER_SPEC.md) §05, §07–08. Sections marked **M1** exist in code today
+Source: product brief §05, §07–08. Sections marked **M1** exist in code today
 (TypeScript/Zod, in-memory). Sections marked **planned** are the PostgreSQL design for M3+;
 migrations will be generated from this document and it will be updated to match.
 

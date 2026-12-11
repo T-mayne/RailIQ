@@ -1,6 +1,6 @@
 # RailIQ — Security, Access and Non-Production Boundary
 
-Source: [spec](spec/MASTER_SPEC.md) §22, §24. RailIQ is a **non-production** prototype. It is
+Source: product brief §22, §24. RailIQ is a **non-production** prototype. It is
 not PCI DSS certified, has no network or acquiring approvals, and is not production-ready.
 
 ## 1. Data rules

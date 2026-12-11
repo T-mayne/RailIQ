@@ -17,7 +17,7 @@ export default tseslint.config(
     },
   },
   {
-    // Architectural boundary (CLAUDE.md rule 6): RailIQ orchestration code in lib/
+    // Architectural boundary (engineering rule 6): RailIQ orchestration code in lib/
     // must never import simulator internals, hidden world parameters or
     // evaluator-only outcomes. Composition happens only in scripts/ and tests/.
     files: ["lib/**/*.ts"],

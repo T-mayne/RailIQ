@@ -15,7 +15,7 @@ import type {
  * (authorize result, status lookup, later webhooks) — never by reading provider internals.
  *
  * Invariants enforced here:
- *  - Operation intent is persisted BEFORE the provider call (CLAUDE.md rule 4).
+ *  - Operation intent is persisted BEFORE the provider call (engineering rule 4).
  *  - An unknown outcome is never converted into a failure without authoritative evidence.
  *  - A `not_found` status lookup leaves the attempt unknown.
  *

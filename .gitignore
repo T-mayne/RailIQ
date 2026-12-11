@@ -12,3 +12,11 @@ next-env.d.ts
 .env.local
 test-results/
 playwright-report/
+
+# Owner-only material: kept locally, never published
+CLAUDE.md
+AGENTS.md
+.claude/
+docs/spec/
+docs/DEMO_SCRIPT.md
+docs/reports/*_COMPLETION_REPORT.md

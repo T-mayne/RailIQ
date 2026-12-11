@@ -1,6 +1,6 @@
 # RailIQ — Experiment Methodology
 
-Source: [spec](spec/MASTER_SPEC.md) §15–18. **Status: design (implementation M8, ML M9–M10).**
+Source: product brief §15–18. **Status: design (implementation M8, ML M9–M10).**
 No experiment results exist yet; none may be quoted until produced by a reproducible run.
 
 ## 1. Principles
