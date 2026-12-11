@@ -5,7 +5,7 @@ import type { CredentialRow } from "../store/types.ts";
 import type { CapabilityRegistry, CaptureMethod, Channel } from "./registry.ts";
 
 /**
- * Eligibility engine (spec §10, §12 step 2). Pure: same inputs, same answer.
+ * Eligibility engine. Pure: same inputs, same answer.
  * Runs BEFORE any scoring; an excluded processor is never scored or called.
  * Mandatory rules here cannot be disabled by any routing policy (ELIG-04).
  */

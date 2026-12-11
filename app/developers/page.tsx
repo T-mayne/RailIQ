@@ -16,15 +16,15 @@ export default async function Developers() {
         </p>
         <ul>
           <li>
-            <code>POST /api/v1/payments</code> — create, route and authorize (Idempotency-Key
+            <code>POST /api/v1/payments</code>: create, route and authorize (Idempotency-Key
             required)
           </li>
           <li>
-            <code>GET /api/v1/payments</code> — filtered list, <code>?format=csv</code> export,{" "}
+            <code>GET /api/v1/payments</code>: filtered list, <code>?format=csv</code> export,{" "}
             <code>drill=</code> KPI drill-downs
           </li>
           <li>
-            <code>GET /api/v1/payments/&#123;id&#125;/trace</code> — decisions, attempts, events,
+            <code>GET /api/v1/payments/&#123;id&#125;/trace</code>: decisions, attempts, events,
             webhooks, captures
           </li>
           <li>
@@ -32,7 +32,7 @@ export default async function Developers() {
             <code>/definitions</code>
           </li>
           <li>
-            <code>POST /api/v1/webhooks/providers/&#123;provider&#125;</code> — signed simulated
+            <code>POST /api/v1/webhooks/providers/&#123;provider&#125;</code>: signed simulated
             provider events
           </li>
         </ul>

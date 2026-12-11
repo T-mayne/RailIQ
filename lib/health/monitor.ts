@@ -11,8 +11,8 @@ import {
 } from "./breaker.ts";
 
 /**
- * Processor health for routing (spec §14 step 15, ADR-031). Keeps a breaker and latency samples
- * per scope — processor account × issuer region, plus the whole account — in process memory.
+ * Processor health for routing. Keeps a breaker and latency samples
+ * per scope, processor account × issuer region, plus the whole account, in process memory.
  * A processor is admitted only if BOTH its region scope and its account scope admit. The
  * account-wide breaker opens only when failures come from at least two regions; a single-region
  * incident is left to that region's breaker so healthy regions keep their traffic.

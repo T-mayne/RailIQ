@@ -1,7 +1,7 @@
 import type { Scenario } from "./scenario.ts";
 
 /**
- * Named, versioned scenarios for the experiment lab and simulator QA (spec §06, §14, §16, §18).
+ * Named, versioned scenarios for the experiment lab and simulator QA.
  * Times are on the NovaCommerce 30-day window (2026-11-01 .. 2026-12-01 UTC).
  * Magnitudes are invented assumptions.
  *
@@ -16,7 +16,7 @@ export const SCENARIOS = {
     seed: 42,
   },
 
-  /** PSP A hard outage for 2 hours, then recovers. Spec §14 demo. */
+  /** PSP A hard outage for 2 hours, then recovers. */
   psp_a_outage: {
     scenario_id: "psp_a_outage",
     version: "scenario.psp_a_outage.v1",
@@ -98,7 +98,7 @@ export const SCENARIOS = {
   },
 
   /**
-   * Drift (spec §16): PSP B starts best for UK Mastercard, then deteriorates by 8pp from a
+   * Drift: PSP B starts best for UK Mastercard, then deteriorates by 8pp from a
    * hidden time while PSP A improves by 4pp. The router must discover this from observations.
    */
   uk_mastercard_drift: {

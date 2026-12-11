@@ -13,10 +13,11 @@ next-env.d.ts
 test-results/
 playwright-report/
 
-# Owner-only material: kept locally, never published
+# Private planning notes: kept locally, never published
 CLAUDE.md
 AGENTS.md
 .claude/
 docs/spec/
 docs/DEMO_SCRIPT.md
 docs/reports/*_COMPLETION_REPORT.md
+docs/BUILD_ROADMAP.md

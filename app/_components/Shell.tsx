@@ -11,7 +11,7 @@ const NAV: Array<{ href: string; label: string; key: string; soon?: string }> = 
   { href: "/analytics", label: "Analytics", key: "analytics" },
   { href: "/experiments", label: "Experiments", key: "experiments" },
   { href: "/simulator", label: "Simulator", key: "simulator" },
-  { href: "#", label: "Copilot", key: "copilot", soon: "M13" },
+  { href: "#", label: "Copilot", key: "copilot", soon: "planned" },
   { href: "/developers", label: "Developers", key: "developers" },
   { href: "#", label: "Settings", key: "settings", soon: "later" },
 ];

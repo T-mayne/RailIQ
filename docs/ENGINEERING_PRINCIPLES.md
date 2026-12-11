@@ -16,7 +16,7 @@ The rules every change to RailIQ follows. Code comments cite them as "engineerin
 10. Protect server secrets, enforce merchant/workspace scope, redact logs and isolate environments.
 11. Avoid unnecessary dependencies; document material decisions and known limitations.
 12. Use reproducible experiments and actual records; no dashboard-only prototypes.
-13. Update documentation and traceability after every milestone; explain technical concepts to the product owner.
+13. Update documentation and traceability after every milestone.
 
 ## Code boundaries
 

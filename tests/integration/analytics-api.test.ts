@@ -16,7 +16,7 @@ import {
 import { SESSION_COOKIE } from "../../lib/auth/session.ts";
 
 /**
- * M7a: read API, KPI ↔ drill-down ↔ source-record reconciliation, roles, CSRF and isolation —
+ * M7a: read API, KPI ↔ drill-down ↔ source-record reconciliation, roles, CSRF and isolation,
  * through the real HTTP handler on every PaymentStore implementation.
  */
 const KINDS: Array<{ kind: StoreKind; enabled: boolean }> = [

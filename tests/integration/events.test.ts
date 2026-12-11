@@ -109,7 +109,7 @@ describe("simulated webhook delivery", () => {
     }
   });
 
-  it("normal scenario: at-least-once — every event arrives, some twice, and some out of order", async () => {
+  it("normal scenario: at-least-once, every event arrives, some twice, and some out of order", async () => {
     const { delivered, events } = await runBatch(SCENARIOS.normal);
     const ids = new Set(delivered.map((d) => d.event_id));
     expect(ids.size).toBe(events.length);

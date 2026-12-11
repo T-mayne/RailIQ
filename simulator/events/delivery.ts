@@ -9,11 +9,11 @@ import type {
 import { resolveConditions, type Scenario } from "../scenarios/scenario.ts";
 
 /**
- * Simulated webhook delivery (spec §06, §14).
+ * Simulated webhook delivery.
  *
  * Takes events from a provider's outbox and delivers them like a real webhook system:
  * signed over the raw body, after a random delay, sometimes more than once (at-least-once),
- * therefore sometimes out of order, and — under disruption scenarios — sometimes never.
+ * therefore sometimes out of order, and, under disruption scenarios, sometimes never.
  * All randomness is keyed by event_id, so delivery is reproducible.
  *
  * RailIQ-side ingestion (dedupe, stale-event protection, state application) is milestone M6.

@@ -7,7 +7,7 @@ import type { AttemptFact, PaymentFact } from "./facts.ts";
 import type { MetricId } from "./definitions.ts";
 
 /**
- * Pure metric computation over payment facts (spec §17). No I/O: the same functions run on
+ * Pure metric computation over payment facts. No I/O: the same functions run on
  * memory and Postgres facts, in the API, exports and tests.
  */
 export interface AnalyticsContext {

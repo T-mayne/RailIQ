@@ -1,8 +1,7 @@
-# RailIQ — Data Dictionary
+# Data Dictionary
 
-Source: product brief §05, §07–08. Sections marked **M1** exist in code today
-(TypeScript/Zod, in-memory). Sections marked **planned** are the PostgreSQL design for M3+;
-migrations will be generated from this document and it will be updated to match.
+Source: product brief §05, §07–08. Section 1 covers the
+TypeScript/Zod domain types; section 2 the PostgreSQL schema in `supabase/migrations/`.
 
 Conventions (all tables): `id` text with synthetic prefix; `merchant_id` and `environment`
 (`simulation | sandbox | test | demo`) on every merchant-scoped row; experiment rows add
@@ -11,7 +10,7 @@ Conventions (all tables): `id` text with synthetic prefix; `merchant_id` and `en
 
 ## 1. Implemented in M1
 
-### PaymentRequest (`lib/payments/types.ts`) — canonical internal input
+### PaymentRequest (`lib/payments/types.ts`): canonical internal input
 
 | Field                  | Type                       | Notes                                                     |
 | ---------------------- | -------------------------- | --------------------------------------------------------- |
@@ -37,7 +36,7 @@ Conventions (all tables): `id` text with synthetic prefix; `merchant_id` and `en
 `customer_id`, `merchant_id`, `home_country`, `created_at`. No names, emails, addresses or
 protected traits.
 
-### SyntheticCredential — pre-route metadata only
+### SyntheticCredential: pre-route metadata only
 
 | Field                                      | Notes                                     |
 | ------------------------------------------ | ----------------------------------------- |
@@ -61,7 +60,7 @@ confirmed_failure | rejected_not_executed | unknown`), `provider_reference`, `ra
 `normalized_reason`, `failure_class` (`issuer_decline | technical | capability`), `latency_ms`,
 `created_at`, `updated_at`, `events[]` (`at`, `type`, `previous_status`, `new_status`, `detail`).
 
-### ProviderPaymentRecord (simulator side — independent store)
+### ProviderPaymentRecord (simulator side: independent store)
 
 `provider_reference`, `provider_operation_key`, `merchant_reference`, `credential_id`,
 `amount_minor`, `currency`, `status` (`requires_action | authorized | declined | failed |

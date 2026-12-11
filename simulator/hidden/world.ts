@@ -22,7 +22,7 @@ import {
  * Shared by all simulated providers (a card blocked at the issuer is blocked everywhere),
  * but each provider keeps its own independent operational store.
  *
- * Draws are keyed by (scenario seed, label, payment_id[, provider_id]) — never by call order —
+ * Draws are keyed by (scenario seed, label, payment_id[, provider_id]): never by call order,
  * so potential outcomes are fixed regardless of routing strategy or execution order.
  */
 

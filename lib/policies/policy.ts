@@ -7,8 +7,8 @@ import { STRATEGIES, type Strategy } from "../routing/strategies.ts";
 import type { CredentialRow, Scope } from "../store/types.ts";
 
 /**
- * Routing policies (spec §12 "Policy design", ROUTE-05). A policy chooses ONE strategy and
- * may narrow — never widen — what eligibility allows. Mandatory protections (expired
+ * Routing policies. A policy chooses ONE strategy and
+ * may narrow, never widen, what eligibility allows. Mandatory protections (expired
  * credential, PSP-token portability, authentication region) live in the eligibility engine and
  * have no policy field, so no policy can disable them (unknown fields are rejected).
  *

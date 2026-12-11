@@ -6,7 +6,7 @@ import { ExperimentDefinition, type ArmSpec } from "./definition.ts";
 
 /**
  * M8b experiment lab: what an analyst may run from the console or API. Deliberately bounded
- * (spec §18/§22): small populations, at most 3 seeds and 4 arms, scenarios from the reference
+ *: small populations, at most 3 seeds and 4 arms, scenarios from the reference
  * library only, and no unsafe comparators (naive resubmission stays CLI-only).
  */
 export const LAB_LIMITS = {

@@ -45,7 +45,7 @@ const inScope = (row: Scope, scope: Scope) =>
 
 /**
  * In-memory PaymentStore. Each method body runs synchronously up to its return, so on Node's
- * single thread the compare-and-set sections are atomic — the same guarantee Postgres gives
+ * single thread the compare-and-set sections are atomic, the same guarantee Postgres gives
  * with unique constraints and conditional UPDATEs.
  */
 export class MemoryPaymentStore implements PaymentStore {

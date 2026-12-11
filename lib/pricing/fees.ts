@@ -4,7 +4,7 @@ import type { CountryCode } from "../payments/types.ts";
 import type { PricingAgreement, PricingBook } from "./agreements.ts";
 
 /**
- * Fee estimation (spec §11, PRICE-02/03). All amounts are integer minor units in the payment's
+ * Fee estimation. All amounts are integer minor units in the payment's
  * presentment currency. Each component is rounded HALF_UP on its own, then summed, so the
  * breakdown always adds up to the total. Estimates are stored with the agreement and FX
  * snapshot that produced them and are never overwritten by actual fees (M12).
@@ -100,7 +100,7 @@ export function estimateFee(
 }
 
 /**
- * Expected contribution (spec §11): E = p·(V·m − F) − (1 − p)·D, in minor units, HALF_UP.
+ * Expected contribution: E = p·(V·m − F) − (1 − p)·D, in minor units, HALF_UP.
  * p is quantized to parts-per-million so the arithmetic is exact integer math.
  * V1 limitation (stated): assumes a successful authorization is captured and earns margin.
  */

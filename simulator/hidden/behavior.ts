@@ -98,7 +98,7 @@ export const SEGMENT_MATRIX_V1: Partial<
  *   q        = SHARED_DECLINE_FRACTION * (1 - max_i target_i)        // shared issuer condition
  *   p_i      = target_i / (1 - q)                                    // route-specific approval
  *
- * so that P(approve on i) = (1 - q) * p_i = target_i — no double counting.
+ * so that P(approve on i) = (1 - q) * p_i = target_i; no double counting.
  * The shared condition is drawn once per payment and persists across providers/attempts.
  */
 export const SHARED_DECLINE_FRACTION = 0.6;

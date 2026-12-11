@@ -448,7 +448,7 @@ export default async function PaymentDetail({ params }: { params: Promise<{ id: 
                     <td className="num">{fmtMoney(a.estimated_fee_minor, a.fee_currency)}</td>
                     <td className="num">
                       {a.actual_fee_minor === null ? (
-                        <span className="muted">M12</span>
+                        <span className="muted">not reconciled</span>
                       ) : (
                         fmtMoney(a.actual_fee_minor, a.fee_currency)
                       )}

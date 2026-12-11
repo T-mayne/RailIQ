@@ -1,8 +1,8 @@
-# RailIQ — Test Plan
+# Test Plan
 
 Source: product brief §23. Tools: Vitest (unit/integration), Playwright (E2E,
-from M7). CI (from M3, GitHub Actions — not yet created): lint, type-check, unit/integration,
-build, targeted E2E. Skipped tests are reported as skipped, never as passed.
+from M7). CI (GitHub Actions): format, lint, type-check, unit and integration tests
+against Postgres, build. E2E runs locally. Skipped tests are reported as skipped, never as passed.
 
 ## 1. Implemented in M1
 
@@ -27,7 +27,7 @@ the private milestone notes.
 | Scenarios             | `tests/integration/scenarios.test.ts` | Window `[start,end)` semantics and combination rules; scoped vs correlated windows; outage window on/off and health; UK-scoped degradation slows only UK traffic while health stays operational; capacity cap → 429; correlated outage hits all providers; drift shifts hidden target exactly at the hidden time and only for the scoped segment; no-double-counting identity under drift; blocked cards inside the q budget (ADR-011) |
 | Events                | `tests/integration/events.test.ts`    | HMAC sign/verify; tamper, wrong secret, malformed, stale timestamp, re-serialized body rejected; status snapshot + sequence; every delivery verifies; at-least-once with duplicates (identical body) and out-of-order arrival; disruption drops events whose state stays queryable by status lookup; due-time release; reproducible schedule                                                                                           |
 | World v2              | `tests/unit/generator.test.ts`        | v1 100k CSV hash pinned; v2 validates; exact country apportionment; local-evening peaks shift by UTC offset; customers transact in their home stream                                                                                                                                                                                                                                                                                   |
-| Simulator QA (script) | `npm run qa:simulator`                | Evaluator-only calibration (100k × 3), scenario and webhook measurements — see reports/SIMULATOR_QA_M2.md                                                                                                                                                                                                                                                                                                                              |
+| Simulator QA (script) | `npm run qa:simulator`                | Evaluator-only calibration (100k × 3), scenario and webhook measurements; see reports/SIMULATOR_QA_M2.md                                                                                                                                                                                                                                                                                                                               |
 
 ### Added in M3
 

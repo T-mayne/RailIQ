@@ -41,7 +41,7 @@ alter table operations add column run_id text references runs;
 create index operations_run_expired_idx on operations (run_id, lease_expires_at)
   where status = 'in_progress';
 
--- Synthetic demo users for local sign-in (no passwords; local only — real auth in M14).
+-- Synthetic demo users for local sign-in (no passwords; local only, real auth in M14).
 create table app_users (
   user_id      text primary key check (user_id ~ '^usr_[a-z0-9_]+$'),
   merchant_id  text not null references merchants,

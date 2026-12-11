@@ -8,7 +8,7 @@ import type {
 } from "../payments/types.ts";
 
 /**
- * The provider adapter contract (Section 06). Every processor — simulated or real sandbox —
+ * The provider adapter contract (Section 06). Every processor, simulated or real sandbox,
  * implements exactly this interface, so orchestration code never depends on provider internals.
  *
  * Key semantics:
@@ -166,7 +166,7 @@ export type RefundResult = LifecycleResult;
 
 export interface ProcessorHealth {
   provider_id: string;
-  /** Provider's self-reported status. Contextual only — not proof of account/region health. */
+  /** Provider's self-reported status. Contextual only, not proof of account/region health. */
   status: "operational" | "degraded" | "outage";
   reported_at: string;
 }

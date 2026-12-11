@@ -19,8 +19,8 @@ import { estimateFee, expectedContribution, type FeeEstimate } from "../pricing/
 import type { CredentialRow } from "../store/types.ts";
 
 /**
- * Routing evaluation (spec §12 steps 1–3): eligibility first, then — for eligible candidates
- * only — predicted approval and latency with evidence, fee breakdown and expected
+ * Routing evaluation: eligibility first, then, for eligible candidates
+ * only, predicted approval and latency with evidence, fee breakdown and expected
  * contribution. Nothing here calls a provider; strategies live in strategies.ts.
  *
  * Retry evaluation (M5) passes `exclude` (routes already tried). Its expected contribution

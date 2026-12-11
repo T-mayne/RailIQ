@@ -1,11 +1,11 @@
-# RailIQ — Security, Access and Non-Production Boundary
+# Security, Access and Non-Production Boundary
 
 Source: product brief §22, §24. RailIQ is a **non-production** prototype. It is
 not PCI DSS certified, has no network or acquiring approvals, and is not production-ready.
 
 ## 1. Data rules
 
-- No real PAN, CVV, expiry date or real customer PII — anywhere. Synthetic credentials carry
+- No real PAN, CVV, expiry date or real customer PII, anywhere. Synthetic credentials carry
   metadata only (issuer, network, funding, token type). There are no PAN/CVV/expiry fields in
   any schema.
 - Generator output is scanned for PAN-shaped digit runs (13–19 digits) and the test suite
@@ -49,7 +49,7 @@ environment and run where relevant. Exports and debug traces are scoped.
 Per-visitor isolated synthetic workspaces; short-lived sessions; quotas on experiment size,
 concurrency, request rate, storage and AI spend; sanitized errors; safe reset; retention and
 cleanup policy for public sessions; no real sandbox secret ever exposed; sandbox mutations
-owner-gated. Visible non-production disclaimer and feedback link. No visitor can affect
+restricted to admins. Visible non-production disclaimer and feedback link. No visitor can affect
 another's policies or shared configuration.
 
 ## 6. Copilot guardrails (V2)

@@ -6,7 +6,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   turbopack: { root: fileURLToPath(new URL(".", import.meta.url)) },
   reactStrictMode: true,
-  // Defence in depth for the local console (spec §22). Inline styles/scripts are needed by Next.
+  // Defence in depth for the local console. Inline styles/scripts are needed by Next.
   async headers() {
     return [
       {

@@ -1,4 +1,4 @@
-# RailIQ — Merchant API Specification
+# Merchant API Specification
 
 Contract: [openapi/openapi.yaml](openapi/openapi.yaml) (OpenAPI 3.1). Source:
 product brief §09, §14, §19, §21.
@@ -34,19 +34,19 @@ the OpenAPI file. Semantics: ADR-018 to ADR-020.
 
 ## 2. Status semantics
 
-A `2xx` is **not** proof of authorization — read `status`. A timeout is **not** proof of
+A `2xx` is **not** proof of authorization: read `status`. A timeout is **not** proof of
 failure.
 
 | HTTP                    | Meaning                                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------- |
 | 201                     | Payment created; `status` is authoritative at time of response (`authorized`, `requires_action`, `failed`, …) |
-| 202                     | Accepted; outcome pending/unknown — poll `GET /payments/{id}` or wait for webhook                             |
+| 202                     | Accepted; outcome pending/unknown; poll `GET /payments/{id}` or wait for webhook                              |
 | 200                     | Idempotent replay of an identical request (same body as the original response)                                |
 | 400 / 422               | Validation error (schema / business rule)                                                                     |
 | 401 / 403               | Authentication / scope                                                                                        |
 | 404                     | Not found within caller's merchant + environment scope                                                        |
 | 409                     | `idempotency_conflict` (reused key, different payload) or invalid state transition                            |
-| 422 `no_eligible_route` | No eligible, healthy route — no authorization was attempted                                                   |
+| 422 `no_eligible_route` | No eligible, healthy route; no authorization was attempted                                                    |
 | 429                     | Rate limited                                                                                                  |
 
 Payment `status` values: `routing`, `authorizing`, `requires_action`, `authorized`,
@@ -96,7 +96,7 @@ field) and echo a valid `X-Correlation-Id`. Capture and cancel responses include
   original provider. Unresolved payments are also queued and re-checked by recovery with backoff.
 - **Authentication.** `requires_action` responses include `next_action: {type: "authenticate",
 authentication_id}`. `POST /payments/{id}/authentication` (Idempotency-Key required; body
-  `{simulated_result?: "succeeded" | "failed"}` — simulation only) resumes the same attempt on
+  `{simulated_result?: "succeeded" | "failed"}`: simulation only) resumes the same attempt on
   the same provider and returns `200` with the final status (`202` if the resume outcome is
   unknown). `409 invalid_state` if the payment is not `requires_action`.
 - **Internal (simulation only).** `POST /api/internal/recover` and
@@ -113,7 +113,7 @@ authentication_id}`. `POST /payments/{id}/authentication` (Idempotency-Key requi
   Idempotency-Key.
 - **Timeouts.** A provider call slower than 8 s is treated as a timeout: `202 unknown`, verified
   like any lost response, never failed over.
-- **Provider webhooks.** `POST /api/v1/webhooks/providers/{psp_a|psp_b|psp_c}` — signature
+- **Provider webhooks.** `POST /api/v1/webhooks/providers/{psp_a|psp_b|psp_c}`: signature
   (`x-railiq-sim-signature: t=<ms>,v1=<hmac>`), not an API key. `200 {received, duplicate,
 processing_status}` once durably stored; `400 malformed_payload`, `401 webhook_rejected`
   (bad signature, stale timestamp, provider mismatch), `404` unknown provider, `413` too large.

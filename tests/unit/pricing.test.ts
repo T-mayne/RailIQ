@@ -113,7 +113,7 @@ describe("expected contribution", () => {
       success_fee_minor: f,
       failed_fee_minor: d,
     }).expected_contribution_minor;
-  it("spec example: A $24.92, B $26.38, C $25.03 (2502.5 rounds HALF_UP) — B wins", () => {
+  it("spec example: A $24.92, B $26.38, C $25.03 (2502.5 rounds HALF_UP): B wins", () => {
     expect([e(0.93, 320), e(0.97, 280), e(0.91, 250)]).toEqual([2492, 2638, 2503]);
   });
   it("subtracts the expected failed-attempt fee and handles p = 0 and p = 1", () => {

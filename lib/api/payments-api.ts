@@ -169,7 +169,7 @@ const CreatePaymentBody = z
 
 const CaptureBody = z.object({ amount_minor: z.number().int().positive().optional() }).strict();
 const CancelBody = z.object({}).strict();
-/** simulated_result: SIMULATION ONLY — what the customer did at the issuer's challenge. */
+/** simulated_result: SIMULATION ONLY: what the customer did at the issuer's challenge. */
 const AuthenticationBody = z
   .object({ simulated_result: z.enum(["succeeded", "failed"]).optional() })
   .strict();
@@ -257,7 +257,7 @@ function candidateEvidence(e: RoutingEvaluation, ranking: ProviderId[]) {
 
 // ------------------------------------------------------------------ service
 
-/** Test-only crash points (spec §13: crash before send / after send / after persist). */
+/** Test-only crash points. */
 export type FaultPoint = "after_intent" | "after_send" | "after_persist";
 export class SimulatedCrash extends Error {
   constructor(readonly point: FaultPoint) {
@@ -377,7 +377,7 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
     };
   }
 
-  /** Cookie-authenticated mutations must come from our own origin (CSRF, spec §22). */
+  /** Cookie-authenticated mutations must come from our own origin (CSRF). */
   function checkOrigin(req: Request) {
     const origin = req.headers.get("origin");
     const own = new URL(req.url).origin;
@@ -598,7 +598,7 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
   // ------------------------------------------------------------- routing + authorization
   function evaluate(f: Flow, p: PaymentRow, exclude: ProviderId[]) {
     const preference = deps.preferenceFor(f.scope.merchant_id);
-    // Health is checked for every allowed processor BEFORE scoring (spec §11 step 2).
+    // Health is checked for every allowed processor BEFORE scoring.
     const health = new Map<ProviderId, HealthCheck>();
     if (deps.health)
       for (const id of preference)

@@ -2,14 +2,14 @@ openapi: 3.1.0
 info:
   title: RailIQ Merchant API (simulation)
   version: 0.7.0
-  summary: RailIQ unified payment API. Payments, webhooks, analytics, runs and session endpoints are implemented (M3–M7); experiments are implemented in M8b; /processors and /routing in M7b; refunds are design-only.
+  summary: RailIQ unified payment API for a simulation-first payment orchestration prototype (synthetic data, test mode only). Refund endpoints are specified but not implemented.
   description: |
     Non-production research prototype. Synthetic data and simulated processors only.
     All amounts are integer minor units. A 2xx response is not proof of authorization;
     a timeout is not proof of failure. Read `status`.
 servers:
   - url: http://localhost:3000/api/v1
-    description: Local development (from M3)
+    description: Local development
 security:
   - bearerAuth: []
   - sessionCookie: []
@@ -58,7 +58,7 @@ paths:
         "429": { $ref: "#/components/responses/Error" }
         "503":
           description: >-
-            no_healthy_route — every eligible processor is circuit-open; no authorization was
+            no_healthy_route: every eligible processor is circuit-open; no authorization was
             attempted (retryable; the order_id may be reused with a new Idempotency-Key)
           content:
             application/json:
@@ -66,7 +66,7 @@ paths:
     get:
       tags: [Payments]
       operationId: listPayments
-      summary: Filtered payment list (newest first), KPI drill-downs and CSV export (M7)
+      summary: Filtered payment list (newest first), KPI drill-downs and CSV export
       parameters:
         - $ref: "#/components/parameters/AnalyticsFilter"
         - name: drill
@@ -209,7 +209,7 @@ paths:
                 simulated_result:
                   type: string
                   enum: [succeeded, failed]
-                  description: SIMULATION ONLY — the customer's outcome at the issuer challenge (default sampled)
+                  description: "SIMULATION ONLY: the customer's outcome at the issuer challenge (default sampled)"
       responses:
         "200":
           description: Resumed; read `status` (authorized or failed)
@@ -298,7 +298,7 @@ paths:
     get:
       tags: [Payments]
       operationId: getPaymentTrace
-      summary: Full trace — decisions, attempts, timeline offsets, webhooks, captures, operations (M7)
+      summary: "Full trace: decisions, attempts, timeline offsets, webhooks, captures, operations"
       parameters:
         - { name: payment_id, in: path, required: true, schema: { type: string } }
       responses:
@@ -309,7 +309,7 @@ paths:
     get:
       tags: [Analytics]
       operationId: analyticsSummary
-      summary: Central metrics (definitions at /analytics/definitions) over the filtered payments (M7)
+      summary: Central metrics (definitions at /analytics/definitions) over the filtered payments
       parameters:
         - $ref: "#/components/parameters/AnalyticsFilter"
       responses:
@@ -324,7 +324,7 @@ paths:
     get:
       tags: [Analytics]
       operationId: analyticsBreakdown
-      summary: Payment-level or attempt-level breakdowns with sample sizes and Wilson intervals (M7)
+      summary: Payment-level or attempt-level breakdowns with sample sizes and Wilson intervals
       parameters:
         - name: by
           in: query
@@ -357,7 +357,7 @@ paths:
     get:
       tags: [Analytics]
       operationId: analyticsDefinitions
-      summary: Metric registry — numerator, denominator, unit, counting basis, caveats (M7)
+      summary: "Metric registry: numerator, denominator, unit, counting basis, caveats"
       responses:
         "200": { description: "`{metrics}`" }
   /runs:
@@ -425,7 +425,7 @@ paths:
     get:
       tags: [Processors]
       operationId: listProcessors
-      summary: Accounts, capabilities, current pricing agreement, live breaker state, incident log (M7b)
+      summary: Accounts, capabilities, current pricing agreement, live breaker state, incident log
       description: >
         Configuration comes from the versioned capability registry and pricing book. `health` is
         this server's in-memory breaker state; `breaker_events` are only the transitions produced by
@@ -689,7 +689,7 @@ components:
       in: cookie
       name: railiq_session
       description: >-
-        M7 local demo session (synthetic users, HMAC-signed, HttpOnly, SameSite=Strict, 8 h).
+        Local demo session (synthetic users, HMAC-signed, HttpOnly, SameSite=Strict, 8 h).
         Role-based: viewer (read, export), analyst (+ simulate), admin (+ activate, controls).
         Cookie-authenticated mutations require a same-origin Origin header.
   parameters:
@@ -848,12 +848,12 @@ components:
         attempt_context: { type: string, enum: [first_attempt, retry] }
         estimated_fee_minor:
           { type: integer, description: Fee estimate recorded before the provider call; immutable }
-        actual_fee_minor: { type: [integer, "null"], description: Null until reconciliation (M12) }
+        actual_fee_minor: { type: [integer, "null"], description: Null until reconciliation }
         fee_currency: { type: string }
         pricing_version: { type: string }
     RoutingDecision:
       type: object
-      description: Append-only decision trace persisted before the provider call (M4; M5 adds retry context)
+      description: Append-only decision trace persisted before the provider call, including retry context
       properties:
         id: { type: string }
         attempt_id: { type: [string, "null"], description: Null when no route was eligible }
@@ -873,7 +873,7 @@ components:
         health:
           type: [object, "null"]
           description: >-
-            M6: per-processor health check at decision time — allowed, breaker states by scope,
+            per-processor health check at decision time, allowed, breaker states by scope,
             blocked_by {scope, state, reason}, probe, ramp_fraction, breaker config version.
         retry:
           type: [object, "null"]

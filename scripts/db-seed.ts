@@ -1,6 +1,6 @@
 /**
  * Seed the LOCAL Supabase Postgres with the synthetic NovaCommerce merchant, its customers and
- * credentials (world v2, seed 42 — the same world the server's simulated providers use), and
+ * credentials (world v2, seed 42, the same world the server's simulated providers use), and
  * create one merchant test API key.
  *
  *   npm run db:start && npm run db:reset && npm run db:seed

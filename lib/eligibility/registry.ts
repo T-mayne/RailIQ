@@ -2,7 +2,7 @@ import type { CurrencyCode } from "../money/currency.ts";
 import type { CardNetwork, CountryCode, ProviderId, TokenType } from "../payments/types.ts";
 
 /**
- * Capability registry (spec §07/§10, ELIG-01/02). Explicit, versioned CONFIGURATION — never a
+ * Capability registry. Explicit, versioned CONFIGURATION, never a
  * prediction, and never read from the simulator. Two layers are kept distinct on purpose:
  *
  *  - ProcessorCapability: what the provider supports globally (its public documentation).

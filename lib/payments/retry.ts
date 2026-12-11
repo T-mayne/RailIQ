@@ -2,7 +2,7 @@ import type { NormalizedReason } from "../processors/contract.ts";
 import type { AttemptStatus } from "../store/types.ts";
 
 /**
- * Conservative retry policy (spec §13 step 12, ROUTING_ENGINE §7, RETRY-02/03). Pure.
+ * Conservative retry policy. Pure.
  * V1 permits at most ONE additional authorization attempt, and only after a definitive
  * failure for a reason where another route can plausibly help. An uncertain outcome is never
  * re-sent to another provider: it is verified on the original one first.

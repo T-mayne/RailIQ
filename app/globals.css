@@ -1,4 +1,4 @@
-/* RailIQ design tokens (spec §20). Plain CSS, no framework. */
+/* RailIQ design tokens. Plain CSS, no framework. */
 :root {
   --navy: #101923;
   --navy-2: #182433;
@@ -623,7 +623,7 @@ dl.kv dd .badge {
   }
 }
 
-/* M8b experiments */
+/* Experiments */
 .stack > * + * {
   margin-top: 0.75rem;
 }

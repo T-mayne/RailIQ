@@ -1,5 +1,5 @@
 /**
- * Editable ROI model (spec §17). MODELED, not observed: every input is an assumption.
+ * Editable ROI model. MODELED, not observed: every input is an assumption.
  * Avoids double counting: the margin is already net of payment fees, so fee savings are
  * computed only on the BASELINE approved volume, never again on the recovered volume.
  * Amounts are integer minor units (cents); rates are basis points; rounding HALF_UP.

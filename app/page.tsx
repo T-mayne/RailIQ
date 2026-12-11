@@ -85,7 +85,7 @@ interface NorthStar {
 }
 
 /**
- * North star (spec §02/§17): incremental contribution per 1,000 requests vs a comparable
+ * North star: incremental contribution per 1,000 requests vs a comparable
  * baseline. Only a completed controlled experiment can supply it, so it comes from the stored
  * reference experiment A for the strategy the effective policy uses, labelled with its id.
  */
@@ -271,7 +271,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
                 <Kpi
                   label="Fee variance"
                   value={m.fee_variance === null ? "—" : fmtUsdMinor(m.fee_variance)}
-                  sub="unavailable until actual fees exist (M12)"
+                  sub="unavailable until fees are reconciled"
                 />
               </div>
             </section>

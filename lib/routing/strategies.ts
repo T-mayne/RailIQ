@@ -3,9 +3,9 @@ import { rngFor } from "../random/seeded.ts";
 import type { Candidate, RoutingEvaluation } from "./candidates.ts";
 
 /**
- * Routing strategies (spec §11 step 11, ROUTE-01…03). Pure selection over candidates that
+ * Routing strategies. Pure selection over candidates that
  * already passed eligibility and were scored; nothing here can re-admit an excluded route.
- * Each strategy optimizes ONE stated objective — no weighted sums of dollars, ms and
+ * Each strategy optimizes ONE stated objective; no weighted sums of dollars, ms and
  * probabilities. Ties are broken by one fixed chain (ROUTING_ENGINE §5) and the rule that
  * actually decided is recorded.
  */
@@ -91,7 +91,7 @@ export function selectRoute(
   const ties = chain(ctx.preference);
 
   if (isStatic(strategy) || strategy === "round_robin") {
-    // Base order: merchant preference (then provider id) — deterministic.
+    // Base order: merchant preference (then provider id): deterministic.
     const ordered = [...cands].sort((a, b) => ties[3]![1](a, b) || ties[4]![1](a, b));
     if (strategy === "round_robin") {
       // Stateless: a seeded hash of the payment id picks uniformly among eligible routes.

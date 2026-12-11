@@ -1,7 +1,7 @@
 import { rngFor } from "../random/seeded.ts";
 
 /**
- * Circuit breaker for one health scope (spec §14 step 15, ADR-031). Pure and clock-free: every
+ * Circuit breaker for one health scope. Pure and clock-free: every
  * method takes the current time in ms, so live traffic (wall clock) and simulations (virtual
  * clock) behave identically.
  *

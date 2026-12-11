@@ -14,7 +14,7 @@ import type { PolicyDraft } from "../../lib/policies/policy.ts";
 
 /**
  * M5: single retry/failover, authentication resume, crash recovery, unresolved queue and
- * duplicate accounting — on every PaymentStore implementation.
+ * duplicate accounting, on every PaymentStore implementation.
  */
 const KINDS: Array<{ kind: StoreKind; enabled: boolean }> = [
   { kind: "memory", enabled: true },
@@ -242,7 +242,7 @@ for (const { kind, enabled } of KINDS) {
       });
     }
 
-    it("M7: recovery is run-scoped — another run's clock never takes over this run's lease", async () => {
+    it("M7: recovery is run-scoped: another run's clock never takes over this run's lease", async () => {
       h = await makeHarness(kind, { policy: FAILOVER, runId: "run_virtual_test" });
       const pay = pid();
       h.inject(pay, "psp_a", { kind: "approve" });

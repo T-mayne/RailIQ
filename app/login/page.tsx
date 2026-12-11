@@ -19,12 +19,12 @@ export default function LoginPage() {
         >
           <Logo />
         </span>
-        <h1>RailIQ — local demo sign-in</h1>
+        <h1>RailIQ: local demo sign-in</h1>
       </div>
       <p className="banner" role="note" style={{ borderRadius: 8, border: "1px solid #fde68a" }}>
         <strong>Simulation only.</strong> Synthetic merchant, synthetic data and simulated
         providers. These are synthetic demo users without passwords, for this local prototype only.
-        Real authentication is planned for deployment (M14).
+        Real authentication is planned for the hosted demo.
       </p>
       <div className="card grid">
         <h2>Choose a role</h2>

@@ -58,7 +58,7 @@ export interface ProviderPaymentRecord {
 
 /**
  * A provider-side event. Carries a status snapshot and a per-payment sequence number so a
- * consumer can detect stale or out-of-order events (spec §14). Delivered by EventDeliveryChannel.
+ * consumer can detect stale or out-of-order events. Delivered by EventDeliveryChannel.
  */
 export interface ProviderEvent {
   event_id: string;
@@ -279,7 +279,7 @@ export class SimulatedProcessor implements PaymentProcessor {
 
   /**
    * Self-reported health considers only provider-wide conditions. Like a public status page,
-   * it does not reveal account- or region-scoped degradation (spec §14).
+   * it does not reveal account- or region-scoped degradation.
    */
   async getHealth(): Promise<ProcessorHealth> {
     const c = this.conditions();

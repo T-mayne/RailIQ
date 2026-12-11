@@ -1,5 +1,5 @@
 /**
- * M8 experiment CLI (spec §18).
+ * M8 experiment CLI.
  *
  *   npm run experiment -- list
  *   npm run experiment -- run <key|all> [--no-store]   # reference definitions from the catalog

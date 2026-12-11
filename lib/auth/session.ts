@@ -75,7 +75,7 @@ export const clearedSessionCookie = () =>
 
 // ------------------------------------------------------------------------------- permissions
 
-/** Server-side permission table (spec §22). Checked on every action, independent of the UI. */
+/** Server-side permission table. Checked on every action, independent of the UI. */
 export const PERMISSIONS = {
   read: ["viewer", "analyst", "admin"],
   export: ["viewer", "analyst", "admin"],

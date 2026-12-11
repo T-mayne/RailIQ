@@ -1,4 +1,4 @@
-# RailIQ — Architecture Decision Records
+# Architecture Decision Records
 
 Format: context → decision → consequences. Decisions are recorded before the change they
 govern. Superseded decisions stay in the log.
@@ -29,7 +29,7 @@ requires migrations before persistent MVP features. No Postgres or Docker is ins
 development machine; spec forbids requiring a paid account for the first slice.
 **Decision.** `InMemoryAttemptStore` and in-memory provider stores, with the same invariants the
 DB will enforce (unique operation keys, intent-before-call). M3 introduces Supabase CLI local
-Postgres (requires Docker — owner to install) or a documented alternative.
+Postgres (requires Docker) or a documented alternative.
 **Consequences.** No durability or concurrency guarantees in M1; crash-recovery tests move to M5.
 
 ## ADR-004 Order-independent seeded randomness (2026-12-09, accepted)
@@ -39,7 +39,7 @@ Postgres (requires Docker — owner to install) or a documented alternative.
 for an sfc32 generator per label tuple (e.g. `("route_outcome", payment_id, provider_id)`).
 No shared mutable stream. `Math.random()` is not used in engine or simulator.
 **Consequences.** Any payment/provider outcome can be computed in isolation; reproducible across
-runs and arms. Not cryptographic (not needed). Changing a label changes the world — labels are
+runs and arms. Not cryptographic (not needed). Changing a label changes the world; labels are
 part of the versioned scenario contract.
 
 ## ADR-005 Conditional approval model with shared latent conditions (2026-12-09, accepted)
@@ -57,7 +57,7 @@ fraction is an assumption to vary in experiments.
 
 **Context.** Spec §06/§13: an authorization can succeed at the provider while RailIQ gets no response.
 **Decision.** `SimulatedProcessor` records the outcome and idempotency entry first, then
-decides whether the response is delivered (timeout, lost response) — or, for a lost request,
+decides whether the response is delivered (timeout, lost response): or, for a lost request,
 records nothing. Status lookup has explicit `definitive` flag; `not_found`/`unavailable` are
 non-definitive. Replays with the same key return the stored true result.
 **Consequences.** RailIQ must model `unknown` and verify by stable reference; tests prove a
@@ -85,7 +85,7 @@ Vitest 5.1.2, ESLint 10.16.0, typescript-eslint 8.75.0, Prettier 3.10.2, Zod 4.6
 currency for non-US issuers.
 **Decision.** Cap the top bucket at $1,500 (log-uniform). Present local currency with a
 per-country probability (GB 80%, DE 85%, BR 70%, IN 60%, GH 50%), else USD.
-**Consequences.** Measured mean $102.42 (target ≈ $100 — reported, not forced). INR/GHS volume
+**Consequences.** Measured mean $102.42 (target ≈ $100, reported, not forced). INR/GHS volume
 exists, so currency-eligibility gaps (e.g. GHS unsupported) occur naturally in later experiments.
 
 ## ADR-010 Simulation fault injections are hidden-world controls (2026-12-09, accepted)
@@ -97,7 +97,7 @@ exists, so currency-eligibility gaps (e.g. GHS unsupported) occur naturally in l
 **Consequences.** Demonstrations are real engine behaviour; natural (non-injected) batches are
 also shown so the injected cases aren't the only evidence.
 
-## ADR-011 Blocked cards consume the shared-decline budget (2026-12-09, accepted — bug fix)
+## ADR-011 Blocked cards consume the shared-decline budget (2026-12-09, accepted: bug fix)
 
 **Context.** M2 simulator QA (100k requests × 3 providers) found observed approval below the
 hidden target in most segments, flagged at |z| = 5.2 for PSP A US Visa. Cause: the persistent
@@ -151,13 +151,13 @@ verification instead.
 **Consequences.** M6 ingestion can be tested end-to-end against realistic adversarial delivery
 (duplicates, reordering, drops, tampering, stale timestamps).
 
-## ADR-016 Local database: Supabase CLI on Docker Desktop (2026-12-09, accepted — owner decision)
+## ADR-016 Local database: Supabase CLI on Docker Desktop (2026-12-09, accepted)
 
 **Context.** M3 needs PostgreSQL. ADR-003 deferred it because no Postgres or Docker existed.
 **Decision.** Use Docker Desktop with the Supabase CLI (pinned npm dev dependency
 `supabase@3.5.0`) to run a local Postgres 17 + Auth stack matching the target hosting.
 Migrations live in `supabase/migrations/`. The server refuses non-local database URLs in M3.
-**Consequences.** Docker Desktop must be installed by the owner (admin password + licence).
+**Consequences.** Docker Desktop must be installed (admin password; check its licence terms).
 Without a database, Postgres-backed tests are skipped and reported as skipped. CI uses a plain
 `postgres:17` service with the same migrations (creating the `anon`/`authenticated` roles first).
 On this machine Docker Desktop did not link its CLI into the PATH; the README documents the fix.
@@ -184,7 +184,7 @@ milestone (M7).
 **Consequences.** The same code is tested in Vitest and served by Next.js. The persistence port
 (`PaymentStore`) has memory and Postgres implementations that run the same test suite.
 
-## ADR-019 `cancel_pending` status (2026-12-09, accepted — deviation from API_SPEC status list)
+## ADR-019 `cancel_pending` status (2026-12-09, accepted: deviation from API_SPEC status list)
 
 **Context.** Without an in-flight state, a cancel and a capture racing on one authorized payment
 could both reach the provider (void succeeds, then local capture state disagrees with provider).
@@ -227,7 +227,7 @@ token only goes to its own PSP; GB/DE issuers (SCA region, a public rule) only g
 with authentication enabled. Supersedes `lib/config/processor-accounts.ts` (removed).
 **Limitation.** GB/DE authentication is a router-side eligibility rule only; the 3DS flow is V2.
 
-## ADR-022 Pricing book, fee rounding and contribution arithmetic (2026-12-09, accepted — owner-approved rates)
+## ADR-022 Pricing book, fee rounding and contribution arithmetic (2026-12-09, accepted)
 
 **Decision.** `lib/pricing/` stores immutable agreements with `[effective_from, effective_to)`
 periods. A rate change is a new agreement version; overlaps are rejected in code and by a
@@ -243,7 +243,7 @@ until reconciliation (M12).
 ## ADR-023 Bootstrap design: stratified permuted blocks, issuer-decided target (2026-12-09, accepted)
 
 **Decision.** 30,000 October-2026 requests over the local world's customers and credentials
-(generator `stream` option; v1/v2 November outputs unchanged — locked hashes still pass).
+(generator `stream` option; v1/v2 November outputs unchanged, locked hashes still pass).
 Within each stratum (issuer country × network × eligible set) processors are assigned by
 seeded permuted blocks, so counts differ by at most one and the allocation probability is
 exactly 1/k. Unknown outcomes are resolved by an authoritative status lookup after the run;
@@ -283,8 +283,8 @@ Migration 2 adds NOT NULL columns without backfill: run `npm run db:reset` then 
 
 **Decision.** Seven strategies (static_primary, static_failover, round_robin, least_cost,
 highest_approval, lowest_latency, expected_contribution) rank only the candidates that passed
-mandatory eligibility. Each has one primary objective; ties fall through a fixed chain —
-expected contribution → probability → fee → merchant preference → provider id — and the rule
+mandatory eligibility. Each has one primary objective; ties fall through a fixed chain:
+expected contribution → probability → fee → merchant preference → provider id, and the rule
 that decided is stored (`tie:*`, `primary_objective`, `single_candidate`, ...). No weighted
 sums. Round robin is a stateless seeded hash of the payment id (`rngFor("round_robin.v1",
 payment_id)`) over the preference-ordered eligible set, propensity 1/k; static strategies have
@@ -302,7 +302,7 @@ rows are never deleted. Activation is one transaction that archives the previous
 writes `audit_logs`. Rollback creates a NEW version copied from an old one (`based_on`), so
 history is never rewritten. A payment stores `policy_version` resolved at request start;
 retries, verification and recovery use that pinned version even if a newer one is activated.
-Validation is strict (unknown fields rejected — mandatory eligibility rules cannot be switched
+Validation is strict (unknown fields rejected, mandatory eligibility rules cannot be switched
 off), PSPs must exist, `retry_budget` ∈ {0,1}; static_primary requires 0 and static_failover
 requires 1 so the benchmark arms mean what they say. Policies can only narrow the eligible set
 (country, network, USD-equivalent amount). With no active policy the built-in default applies
@@ -313,7 +313,7 @@ policy`); the admin UI is M7.
 
 **Decision.** At most one extra attempt (DB constraint `attempt_index ≤ 2`), only after a
 CONFIRMED failure whose normalized reason maps to `retry_alternative`
-(processor_unavailable, confirmed_technical_failure, route_not_supported — the last also raises
+(processor_unavailable, confirmed_technical_failure, route_not_supported, the last also raises
 an alert because eligibility should have prevented it), to a processor not yet tried, with
 budget left. Issuer declines are never retried in V1. An unknown outcome is verified on the
 original provider; it is never failed over (a `failover_blocked_unknown` guard event records
@@ -335,7 +335,7 @@ now; an attempt already recorded → resend with the SAME provider operation key
 idempotency returns the original result or executes once); final state → only complete the
 operation with the reconstructed response. Capture/cancel crashes are never re-decided: their
 pending state is queued for verification. Unresolved items are re-checked with exponential
-backoff (30 s doubling, 15 min cap) up to 6 checks, then marked `exhausted` for manual review —
+backoff (30 s doubling, 15 min cap) up to 6 checks, then marked `exhausted` for manual review,
 never guessed as failed. Test-only fault hooks (`after_intent`, `after_send`, `after_persist`)
 throw `SimulatedCrash`. **Where recovery runs.** The simulated providers keep state inside the
 server process, so recovery runs there: `npm run recover` calls the simulation-only
@@ -352,7 +352,7 @@ each stale transition. `npm run report:duplicates` reports attempted, prevented 
 duplicates separately; "actual" is computed from attempts and payments (payments with >1
 authorized attempt, orders with >1 payment) and must be 0. For the live smoke test, the server
 exposes `POST /api/internal/simulation/faults` (admin token) that arms a one-shot injection on
-the next authorization — technical failure, outage, lost response, lost request,
+the next authorization, technical failure, outage, lost response, lost request,
 authentication required. RailIQ only ever sees the provider's responses.
 
 ## ADR-031 Processor health, circuit breakers and the multi-region veto (2026-12-09, accepted)

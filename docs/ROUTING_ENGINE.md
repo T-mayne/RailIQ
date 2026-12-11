@@ -1,8 +1,8 @@
-# RailIQ — Routing Engine, Pricing and Retry Specification
+# Routing Engine, Pricing and Retry Specification
 
-Source: product brief §10–13, §16. **Status: design only — implementation M4–M5
-(V1), M9–M10 (V2), V3 bandit.** Worked numbers below are the spec's hypothetical examples and
-will become unit-test fixtures.
+Source: product brief §10–13, §16. Implemented in V1 (M4–M5); the learned model and adaptive
+routing (M9–M10) are planned. The worked numbers below are hypothetical and are used as unit-test
+fixtures.
 
 ## 1. Decision sequence
 
@@ -53,7 +53,7 @@ reconciled later and never overwrite estimates.
 Fixture: $100 → A 2.9%+$0.30 = $3.20; B 2.5%+$0.30 = $2.80; C 2.2%+$0.30 = $2.50. If A later
 reports $3.45: variance $0.25; expected proceeds $96.80, actual $96.55.
 
-## 5. Strategies (M5 ✅ — `lib/routing/strategies.ts`, ADR-026)
+## 5. Strategies (M5 ✅: `lib/routing/strategies.ts`, ADR-026)
 
 Implemented: each strategy has one primary objective over eligible candidates, then the
 tie-break chain below; the deciding rule is stored as `tie_break_rule`. Round robin = seeded
@@ -93,7 +93,7 @@ Implemented in M5 (ADR-027): `routing_policies` (immutable versions, one active,
 activation, rollback by copy) managed with `npm run policy -- list|create|activate|rollback`.
 Fields: strategy, margin_bps, allowed_processors, processor_rules (deny issuer countries, deny
 networks, max USD-equivalent amount), retry_budget 0|1. Weighted preferences are not
-implemented (no weighted sums). Preview by simulation and the admin UI arrive in M7–M8.
+implemented (no weighted sums). Policies are previewed and activated from the Routing screen.
 
 Draft/active/archived versions; objective, margin, allowed PSPs, country/network/amount rules,
 merchant rules, retry budget. Weighted preferences require normalization and units; zero

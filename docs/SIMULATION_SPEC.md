@@ -1,4 +1,4 @@
-# RailIQ — Simulation Specification
+# Simulation Specification
 
 Source: product brief §05–07, §14, §16. Code: `simulator/`.
 
@@ -62,7 +62,7 @@ demand events: Black-Friday-like spike 2026-11-27 (×3), Cyber-Monday-like promo
 largest remainder (exact, deterministic), then placed uniformly within the hour with a seeded
 draw. Measured (v1): 9,799 requests on 2026-11-27 vs 3,264 on 2026-11-20.
 
-**World v2 (`novacommerce.world.v2`, default from M2) — issuer-local time.** Same assumptions as
+**World v2 (`novacommerce.world.v2`, default from M2): issuer-local time.** Same assumptions as
 v1 except `diurnal_mode: issuer_local`: requests are apportioned exactly to countries by the
 issuer-country weights, then to hours using each country's **local** hour-of-day and
 day-of-week profile, and each payment's customer is drawn from that country's pool (top 20% of
@@ -100,7 +100,7 @@ order payments are processed (tested).
 Pricing (2.9% / 2.5% / 2.2% + $0.30) is router-visible configuration, introduced in M4
 (`lib/pricing`), and is not part of hidden behaviour.
 
-Hidden segment matrix — P(approve | submitted, no technical failure), A / B / C:
+Hidden segment matrix: P(approve | submitted, no technical failure), A / B / C:
 US Visa 97/94/95 · UK MC 93/97/91 · DE Visa 92/96/93 · BR MC 90/95/91 · IN Visa 89/94/88 ·
 GH MC 91/90/94. Other segments use the base rate.
 
@@ -123,25 +123,25 @@ P(approve on i) = (1 − q) · p_i = target_i     // matches the target exactly
 
 Draw order inside a provider (first match wins):
 
-1. **Capability** — unsupported currency/network, credential not compatible, or a PSP token from
+1. **Capability**: unsupported currency/network, credential not compatible, or a PSP token from
    another provider → confirmed failure `route_not_supported` (class `capability`).
 2. **Outage** (scenario) → `processor_unavailable` (class `technical`).
-3. **Technical error** — `rngFor(seed,"technical",payment,provider)` < rate × multiplier →
+3. **Technical error**: `rngFor(seed,"technical",payment,provider)` < rate × multiplier →
    `confirmed_technical_failure`. No authorization exists at the provider.
 4. **Expired credential** → `expired_card`.
-5. **Authentication** — issuer-level draw `rngFor(seed,"sca_required",payment)` with rate by
+5. **Authentication**: issuer-level draw `rngFor(seed,"sca_required",payment)` with rate by
    issuer country (US 1, GB 8, DE 10, BR 2, IN 6, GH 1 %) for capable credentials →
    `requires_action`. Customer completion succeeds 90% (or as injected).
-6. **Shared latent condition** — persistent per credential: card blocked (b = 0.3%) →
+6. **Shared latent condition**: persistent per credential: card blocked (b = 0.3%) →
    `issuer_retry_prohibited`; otherwise, per payment, with probability q' = (q − b)/(1 − b), one of insufficient funds 45%,
    suspected fraud 15%, do-not-try-again 15%, invalid account 10%, do-not-honor 15%. **Keyed by
-   payment only, so every provider sees the same condition** — a retry elsewhere cannot fix it.
+   payment only, so every provider sees the same condition**: a retry elsewhere cannot fix it.
    Blocked cards are inside the q budget (ADR-011, a bug found by M2 simulator QA: in M1 they
    were added on top of q, biasing every segment ≈0.3pp low). The 0.995 probability ceiling
    guarantees q ≥ b (tested).
    Drift/degradation windows add `approval_shift` to target_i at the request's virtual time
    before clamping; q and p_i are recomputed with the shifted targets, so the identity holds.
-7. **Route-specific decision** — `rngFor(seed,"route_outcome",payment,provider)` < p_i, else
+7. **Route-specific decision**: `rngFor(seed,"route_outcome",payment,provider)` < p_i, else
    `05_do_not_honor` → `unclassified_decline`.
 
 Raw provider codes (e.g. `51_insufficient_funds`) and normalized reasons are stored separately.
@@ -173,7 +173,7 @@ A `Scenario` (id, version, seed) has three layers:
 1. **Static provider conditions** (`providers`) for the whole run.
 2. **Condition windows** (`windows`): `[start, end)` on the virtual clock, for one provider or
    `"*"` (correlated across all), optionally scoped by issuer country / currency / network.
-3. **Injections** (`injections`): per payment and provider, first delivery only —
+3. **Injections** (`injections`): per payment and provider, first delivery only:
    `technical_failure`, `provider_outage`, `shared_issuer_decline(reason)`,
    `authentication_required`, `approved_then_response_lost`, `request_lost`, `approve`.
 
@@ -183,7 +183,7 @@ Condition fields: `outage`, `technical_error_multiplier`, `latency_multiplier`,
 `event_duplicate_rate`, `event_drop_rate`. Combination (`resolveConditions`): outage OR;
 status-lookup availability AND; multipliers multiply; shifts add; capacity takes the minimum;
 rates/lags take the maximum. Scoped windows never affect provider-wide questions, so a
-provider's self-reported health stays "operational" during a regional degradation — exactly
+provider's self-reported health stays "operational" during a regional degradation, exactly
 the "public status is context, not proof" caveat in spec §14.
 
 Capacity: each provider counts executed authorizations per virtual minute; beyond the cap →
@@ -218,7 +218,7 @@ snapshot, amounts, `merchant_reference`, `provider_operation_key` and a per-paym
 - delayed: log-normal, median 1.5 s, σ 0.8 (× scenario multiplier);
 - at-least-once: 3% duplicated (same event id and body) after an extra delay, so arrival order
   differs from creation order;
-- droppable under disruption scenarios — RailIQ must fall back to status polling.
+- droppable under disruption scenarios; RailIQ must fall back to status polling.
 
 All delivery randomness is keyed by `event_id` (reproducible). Ingestion (dedupe, stale-event
 protection, state application) is RailIQ's job in M6. The signing secret is a synthetic

@@ -1,5 +1,5 @@
 /**
- * Central metric definitions (spec §17, ANA-01/02). Every number shown by the dashboard,
+ * Central metric definitions. Every number shown by the dashboard,
  * exports, experiments (M8) and Copilot (M13) must come from a metric defined here and computed
  * by compute.ts. Each entry states its numerator, denominator, unit of counting and caveats.
  */
@@ -148,8 +148,7 @@ export const METRICS = {
     counted_by: "attempts",
     numerator: "Pre-call fee estimates of all submitted attempts, successful and failed",
     denominator: null,
-    notes:
-      "Estimates under the configured pricing book; actual fees arrive with reconciliation (M12).",
+    notes: "Estimates under the configured pricing book; actual fees arrive with reconciliation.",
     modeled: true,
   }),
   effective_fee_rate: d({
@@ -170,7 +169,7 @@ export const METRICS = {
     counted_by: "attempts",
     numerator: "Actual minus estimated fees, over attempts with an actual fee",
     denominator: null,
-    notes: "Unavailable until actual fees exist (M12).",
+    notes: "Unavailable until fees are reconciled.",
   }),
   technical_error_rate: d({
     id: "technical_error_rate",

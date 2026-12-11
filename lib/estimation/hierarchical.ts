@@ -8,12 +8,12 @@ import {
 } from "./observations.ts";
 
 /**
- * Hierarchical beta-binomial approval estimator (spec §10, EST-03/04).
+ * Hierarchical beta-binomial approval estimator.
  *
  * Target: P(approved | submitted eligible first attempt on processor i), learned ONLY from
  * logged RailIQ observations with an issuer decision (approved / issuer_declined). Technical,
  * capability, requires_action and unresolved attempts are excluded from the target and
- * reported separately — never silently dropped from conversion denominators elsewhere.
+ * reported separately, never silently dropped from conversion denominators elsewhere.
  *
  * Levels, most specific first:
  *   issuer+country+network+funding+PSP → country+network+PSP → region+PSP → PSP → merchant fallback

@@ -291,7 +291,7 @@ describe("wilson interval", () => {
   });
 });
 
-describe("ROI model (spec §17 example)", () => {
+describe("ROI model", () => {
   it("reproduces $1.5M recovered, $92,000 savings, $542,000/month, $6.504M/year", () => {
     const r = computeRoi(SPEC_ROI_EXAMPLE);
     expect(r.recovered_minor).toBe(1_500_000_00);

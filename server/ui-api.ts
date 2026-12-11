@@ -6,7 +6,7 @@ import { getApiHandler } from "./runtime.ts";
 
 /**
  * Server components read data through the SAME merchant API handler as integrations
- * (spec §21: every screen uses the same API contracts). The visitor's session cookie is
+ *. The visitor's session cookie is
  * forwarded; the handler enforces role and scope. No direct database access from pages.
  */
 export class UiApiError extends Error {

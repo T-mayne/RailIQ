@@ -50,7 +50,7 @@ export class MoneyError extends Error {
 
 /**
  * Parse a decimal string (e.g. "149.99") into minor units for the currency.
- * Rejects more fractional digits than the currency supports — callers must round explicitly first.
+ * Rejects more fractional digits than the currency supports; callers must round explicitly first.
  * Floats are deliberately not accepted, to avoid binary floating-point money errors.
  */
 export function parseDecimalToMinor(decimal: string, currency: CurrencyCode): number {

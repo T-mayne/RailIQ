@@ -196,7 +196,7 @@ const railiqAuthorized = counts["authorized"] ?? 0;
 
 const natural = {
   description:
-    "Natural PSP A batch (no injections). Observed outcomes from the hidden synthetic model — illustrative simulation output, not a benchmark.",
+    "Natural PSP A batch (no injections). Observed outcomes from the hidden synthetic model; illustrative simulation output, not a benchmark.",
   seed: SEED,
   submitted_attempts: batch.length,
   railiq_status_counts_immediately_after_calls: countsBeforeFollowUp,
@@ -230,7 +230,7 @@ const output = {
 if (jsonOnly) {
   console.log(JSON.stringify(output, null, 2));
 } else {
-  console.log("RailIQ Phase 1 demo — SIMULATION ONLY (synthetic data, fictional PSP A)\n");
+  console.log("RailIQ Phase 1 demo: SIMULATION ONLY (synthetic data, fictional PSP A)\n");
   for (const r of report) console.log(JSON.stringify(r, null, 2), "\n");
   console.log(JSON.stringify(natural, null, 2));
 }

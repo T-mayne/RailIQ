@@ -1,5 +1,5 @@
 /**
- * M8 experiment runner (spec §18). For every seed: one synthetic population; for every arm: a
+ * M8 experiment runner. For every seed: one synthetic population; for every arm: a
  * fresh in-memory store, simulated world, breaker set and virtual clock, running the REAL payment
  * service through the shared traffic driver. Arms reuse the population's request ids, so the
  * same request meets the same hidden outcomes in every arm (common random numbers, ADR-041).
@@ -528,7 +528,7 @@ export async function runExperiment(
 
 /**
  * Run an experiment and record it: a 'running' row first, each arm × seed as it finishes, then
- * 'completed' with manifest and comparisons — or 'failed' / 'cancelled' with the error, so an
+ * 'completed' with manifest and comparisons, or 'failed' / 'cancelled' with the error, so an
  * unfinished run is never silently lost. Returns the result (throws after recording a failure).
  */
 export async function runAndStore(

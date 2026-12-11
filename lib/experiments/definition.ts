@@ -3,7 +3,7 @@ import { z } from "zod";
 import { STRATEGIES } from "../routing/strategies.ts";
 
 /**
- * Experiment definitions (spec §18, M8). A definition fixes everything an experiment depends
+ * Experiment definitions. A definition fixes everything an experiment depends
  * on except software and model versions, which are recorded in the manifest at run time. Its
  * hash identifies it: the same definition + seed + software + model must reproduce the same
  * population and the same metrics (tested).

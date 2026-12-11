@@ -1,7 +1,7 @@
-# RailIQ — Experiment Methodology
+# Experiment Methodology
 
-Source: product brief §15–18. **Status: design (implementation M8, ML M9–M10).**
-No experiment results exist yet; none may be quoted until produced by a reproducible run.
+Source: product brief §15–18. Implemented in M8. Results are in
+[reports/experiments/](reports/experiments/); only figures from a reproducible run are quoted.
 
 ## 1. Principles
 

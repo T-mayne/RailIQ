@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "RailIQ — simulation-first multiprocessor payment orchestration research prototype (Rail Analysis Labs, Experiment 001). Non-production.",
+  "description": "RailIQ: simulation-first multiprocessor payment orchestration research prototype (Rail Analysis Labs, Experiment 001). Non-production.",
   "type": "module",
   "engines": {
     "node": ">=22"

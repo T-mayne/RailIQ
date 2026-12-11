@@ -1,4 +1,4 @@
-# RailIQ v1.0.0 — release notes (local, non-production)
+# RailIQ v1.0.0: release notes (local, non-production)
 
 **Rail Analysis Labs, Experiment 001.** A simulation-first payment orchestration research
 prototype. Synthetic data and simulated processors only. Nothing has been deployed; there is
@@ -42,7 +42,7 @@ ML model (M9), adaptive routing (M10), Stripe sandbox (M11), reconciliation (M12
 ## History note
 
 Before publishing (2026-12-10) the history was rewritten twice: the author email changed to a
-GitHub noreply address, and owner-only notes were removed. Every commit hash changed. The
+GitHub noreply address, and private planning notes were removed. Every commit hash changed. The
 experiment manifests (`software.commit`) cite pre-rewrite hashes; they are immutable records and
 were left unchanged. Their `source_sha256` still identifies the exact source. Mapping:
 

@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
- * Webhook signature scheme for SIMULATED providers (spec §06, §14).
+ * Webhook signature scheme for SIMULATED providers.
  *
  * Header: `t=<unix_ms>,v1=<hex HMAC-SHA256 of "<t>.<raw_body>">`.
  * Modeled on common provider schemes (timestamped HMAC over the raw payload) without

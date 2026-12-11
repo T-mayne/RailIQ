@@ -173,7 +173,7 @@ export interface CaptureRow {
   updated_at: string;
 }
 
-/** Append-only evidence for one routing decision (spec §12 decision trace). */
+/** Append-only evidence for one routing decision. */
 export interface RoutingDecisionRow {
   decision_id: string;
   payment_id: string;

@@ -6,7 +6,7 @@
  * a given label tuple does not depend on how many other draws happened before it, the
  * order in which strategies or payments are executed cannot change underlying outcomes.
  *
- * Not cryptographically secure — simulation only.
+ * Not cryptographically secure; simulation only.
  */
 
 /** 32-bit FNV-1a hash of a string. */

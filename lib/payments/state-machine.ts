@@ -1,5 +1,5 @@
 /**
- * Canonical payment state machine (spec §09 / API_SPEC §2).
+ * Canonical payment state machine.
  *
  * Pure and exhaustive: every allowed transition is listed here and nowhere else. Stores apply
  * transitions with compare-and-set on the current status, so two concurrent operations can

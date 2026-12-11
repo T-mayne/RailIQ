@@ -24,7 +24,7 @@ import type { PaymentStore, Scope } from "../store/types.ts";
 import { ApiError, respond, type Ctx } from "./http.ts";
 
 /**
- * Read API for the dashboard and integrations (M7, spec §17/§21). Every response is computed
+ * Read API for the dashboard and integrations (M7). Every response is computed
  * from one scoped fact query and the central metric functions, so KPIs, breakdowns and the
  * drill-down transaction list always come from the same rows.
  */

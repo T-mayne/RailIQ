@@ -13,9 +13,9 @@ import {
 } from "../fixtures/api.ts";
 
 /**
- * M8b security sweep (spec §22): one merchant's resources are invisible and immutable to
- * another merchant on EVERY route family — payments, attempts, traces, captures, policies,
- * experiments, exports, audit, runs, credentials, analytics — through both an API key and an
+ * M8b security sweep: one merchant's resources are invisible and immutable to
+ * another merchant on EVERY route family (payments, attempts, traces, captures, policies,
+ * experiments, exports, audit, runs, credentials, analytics), through both an API key and an
  * admin session. Adds no new behaviour; it proves the existing scoping holds everywhere at once.
  */
 const KINDS: Array<{ kind: StoreKind; enabled: boolean }> = [

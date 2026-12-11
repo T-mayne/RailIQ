@@ -8,7 +8,7 @@ import type { ExperimentRow, PaymentStore, Scope } from "../store/types.ts";
 import { ApiError, readJson, respond, type Ctx } from "./http.ts";
 
 /**
- * M8b experiments API (spec §18, §21). Lab runs are bounded and run in the server's background
+ * M8b experiments API. Lab runs are bounded and run in the server's background
  * job runner; reference runs come from the CLI. The runner itself (simulator + evaluator) lives
  * outside lib/: this module sees only the narrow `ExperimentJobs` port.
  *

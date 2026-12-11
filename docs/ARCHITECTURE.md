@@ -1,4 +1,4 @@
-# RailIQ — Architecture
+# Architecture
 
 Source: product brief §03–04, §06, §12–14, §22, §24. Decisions: [DECISIONS.md](DECISIONS.md).
 
@@ -64,7 +64,7 @@ Rules:
 | Component                         | Location                                                                                                                        | Milestone  | Notes                                                                                                                   |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Money & FX                        | `lib/money/`                                                                                                                    | M1 ✅      | Integer minor units, per-currency exponent, BigInt FX, HALF_UP                                                          |
-| Seeded randomness                 | `lib/random/seeded.ts`                                                                                                          | M1 ✅      | sfc32 seeded by FNV-1a/fmix32 hash of (seed, labels) — order-independent                                                |
+| Seeded randomness                 | `lib/random/seeded.ts`                                                                                                          | M1 ✅      | sfc32 seeded by FNV-1a/fmix32 hash of (seed, labels): order-independent                                                 |
 | Canonical types                   | `lib/payments/types.ts`                                                                                                         | M1 ✅      | Zod schemas; no PAN/CVV/expiry fields exist                                                                             |
 | Adapter contract                  | `lib/processors/contract.ts`                                                                                                    | M1 ✅      | authorize / capture / getPaymentStatus / void / refund / getHealth                                                      |
 | Attempt recorder                  | `lib/payments/attempt-recorder.ts`                                                                                              | M1 ✅      | Intent-before-call, unknown ≠ failure, verify by stable key                                                             |
@@ -117,12 +117,12 @@ contradictory transitions are rejected. M1 implements the attempt-level subset
 
 ## 6. Idempotency (three layers)
 
-1. **Merchant API** — unique (merchant, environment, operation, key) + request hash; identical
+1. **Merchant API**: unique (merchant, environment, operation, key) + request hash; identical
    replay returns the same logical result; changed payload → 409. (M3)
-2. **Adapter** — stable provider operation key per logical operation and account; retries reuse
+2. **Adapter**: stable provider operation key per logical operation and account; retries reuse
    it. A Stripe key does not stop an Adyen charge: cross-provider coordination is RailIQ's job.
    (M1 ✅ in simulator; RailIQ store rejects duplicate operation keys)
-3. **Database/state** — unique scoped constraints, compare-and-set transitions, operation
+3. **Database/state**: unique scoped constraints, compare-and-set transitions, operation
    leases with exclusive takeover after expiry (M3/M5 ✅). `recover()` finishes crashed
    operations from durable state (resending only with the same provider operation key) and
    works the `unresolved_operations` queue with bounded backoff; exhausted items wait for
@@ -146,4 +146,4 @@ providers; unresolved operations go to an explicit queue.
 
 Vercel (Next.js), Supabase (Postgres/Auth), server-only secrets, GitHub CI. Large 100k
 experiments run locally via deterministic CLI and publish manifests; live demos use small
-bounded runs with persisted job state. No account creation or deployment without owner approval.
+bounded runs with persisted job state.

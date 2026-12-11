@@ -8,7 +8,7 @@ export function SignInButton({ userId, label }: { userId: string; label: string 
     <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
       {state === "error" ? (
         <span className="badge err" role="alert">
-          Sign-in failed — is the database seeded?
+          Sign-in failed. Is the database seeded?
         </span>
       ) : null}
       <button

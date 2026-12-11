@@ -2,7 +2,7 @@ import { NOVACOMMERCE_V1 } from "../config/merchant.ts";
 import { ExperimentDefinition, type ArmSpec } from "./definition.ts";
 
 /**
- * Reference experiments for spec §18 A–F (M8a). Written BEFORE any result exists; questions and
+ * Reference experiments A–F (M8a). Written BEFORE any result exists; questions and
  * caveats are fixed here so results cannot be reframed afterwards. Sizes follow the approved
  * plan (A at 100k × 3 seeds, the rest 20–30k × 3 seeds) after measuring runner throughput
  * (≈ 35 s per 100k-payment arm on the development machine).

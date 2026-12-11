@@ -1,7 +1,7 @@
 import type { ProviderId } from "../payments/types.ts";
 
 /**
- * Versioned merchant pricing agreements (spec §11, PRICE-01). Hypothetical rates.
+ * Versioned merchant pricing agreements. Hypothetical rates.
  * An agreement is immutable once active; a rate change is a NEW agreement with a later
  * effective_from, so historical decisions keep the economics they were made with.
  * Fixed amounts are defined in USD and converted with the stored FX snapshot.

@@ -8,7 +8,7 @@ import type {
 } from "../payments/types.ts";
 
 /**
- * A logged routing observation (spec §07 "normalized historical observation", CRED-06).
+ * A logged routing observation.
  * This is RailIQ's OWN record of an attempt it actually made: pre-decision features known at
  * decision time, the allocation probability of the chosen route, and the observed outcome.
  * Outcomes of routes that were not chosen are never recorded (they were never observed).

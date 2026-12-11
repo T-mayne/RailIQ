@@ -27,7 +27,7 @@ const key = (s: Scope) => `${s.merchant_id}|${s.environment}`;
 /**
  * In-process background experiment jobs for the server (M8b). One job per workspace; jobs are
  * cancellable and report progress. A process restart loses running jobs: `recoverInterrupted`
- * marks them failed at startup — they are never silently resumed (ADR-043).
+ * marks them failed at startup; they are never silently resumed (ADR-043).
  */
 export function createExperimentJobs(o: JobRunnerOptions): ExperimentJobs & {
   recoverInterrupted(at: string): Promise<string[]>;

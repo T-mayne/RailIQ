@@ -3,7 +3,7 @@ import type { PaymentStatus } from "../payments/state-machine.ts";
 import { z } from "zod";
 
 /**
- * What to do with one provider webhook event (spec §14 step 14, ADR-032). Pure: given the
+ * What to do with one provider webhook event. Pure: given the
  * event and RailIQ's current view, decide; the service performs the effects.
  *
  * Safety rules:

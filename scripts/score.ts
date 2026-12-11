@@ -103,7 +103,7 @@ for (const k of e.candidates) {
   );
 }
 console.log(
-  `Strategy ${sel.strategy}: selected ${sel.selected?.processor_id ?? "none — no eligible route"} · ranking ${sel.ranking.join(" > ") || "—"} · decided by ${sel.tie_break_rule} · propensity ${sel.selection_propensity}`,
+  `Strategy ${sel.strategy}: selected ${sel.selected?.processor_id ?? "none (no eligible route)"} · ranking ${sel.ranking.join(" > ") || "—"} · decided by ${sel.tie_break_rule} · propensity ${sel.selection_propensity}`,
 );
 for (const st of STRATEGIES) {
   if (st === sel.strategy) continue;

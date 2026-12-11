@@ -1,5 +1,5 @@
 /**
- * Outage demonstration from real records (spec §14 demo, M6 decision D):
+ * Outage demonstration from real records:
  *   npm run demo:outage
  *
  * Replays scenario `psp_a_outage` (PSP A hard down 14:00–16:00 virtual time) through the REAL

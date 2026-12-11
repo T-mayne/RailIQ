@@ -23,7 +23,7 @@ const toInput = (v: number, unit: string) =>
 const fromInput = (v: number, unit: string) =>
   Math.round(unit === "usd" ? v * 100 : unit === "pct" ? v * 100 : v);
 
-/** Spec §17 ROI model. MODELED from editable assumptions; never a measured result. */
+/** ROI model. MODELED from editable assumptions; never a measured result. */
 export function RoiCalculator() {
   const [inputs, setInputs] = useState<RoiInputs>(SPEC_ROI_EXAMPLE);
   let result: ReturnType<typeof computeRoi> | null = null;

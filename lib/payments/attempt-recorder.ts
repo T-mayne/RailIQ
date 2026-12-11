@@ -12,7 +12,7 @@ import type {
  *
  * This is RailIQ's OWN view of what happened, kept completely separate from the provider's
  * store. The only way RailIQ learns provider state is through the adapter contract
- * (authorize result, status lookup, later webhooks) — never by reading provider internals.
+ * (authorize result, status lookup, later webhooks): never by reading provider internals.
  *
  * Invariants enforced here:
  *  - Operation intent is persisted BEFORE the provider call (engineering rule 4).

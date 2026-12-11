@@ -44,7 +44,7 @@ const pref: ProviderId[] = ["psp_a", "psp_b", "psp_c"];
 const pick = (e: RoutingEvaluation, s: (typeof STRATEGIES)[number], payment_id = "pay_1") =>
   selectRoute(e, s, { preference: pref, payment_id });
 
-// Spec §11 fixture: A .93/$3.20/2492 · B .97/$2.80/2638 · C .91/$2.50/2503; C fastest.
+// Routing-engine fixture: A .93/$3.20/2492 · B .97/$2.80/2638 · C .91/$2.50/2503; C fastest.
 const spec = evalOf(
   cand("psp_a", 0.93, 320, 2492, 300),
   cand("psp_b", 0.97, 280, 2638, 320),

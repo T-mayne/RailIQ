@@ -1,4 +1,4 @@
-# RailIQ V1 — Known limitations
+# RailIQ V1: Known limitations
 
 RailIQ V1 is a **simulation-first, non-production research prototype**. This page lists what
 it does not do, or does only partly, so that nobody reads more into the demo than it supports.
@@ -72,9 +72,8 @@ These are pre-registered results. They are kept, not re-tuned (ADR-042, ADR-044)
 
 ## 5. Testing and delivery
 
-- **No CI has ever run.** There is no git remote. The workflow file exists, but every result in
-  the reports comes from local runs. Playwright needs the seeded local dev database.
-- **No deployment.** V1 runs on `localhost` only. Hosted deployment (M14) needs the owner's
-  accounts and approval.
-- **No real provider integration.** The Stripe sandbox adapter (test mode only) is M11 and
-  needs owner-created test keys.
+- **CI covers only part of the suite.** The GitHub Actions workflow runs format, lint, typecheck,
+  the Vitest suite against Postgres, and the build. Playwright needs the seeded local dev
+  database and runs locally only. The results quoted in the docs come from local runs.
+- **No deployment.** V1 runs on `localhost` only. Hosted deployment is planned (M14).
+- **No real provider integration.** The Stripe sandbox adapter (test mode only) is planned (M11).
