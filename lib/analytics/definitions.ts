@@ -222,7 +222,8 @@ export const METRICS = {
     counted_by: "payments",
     numerator: "Contribution difference against a comparable baseline strategy",
     denominator: null,
-    notes: "Needs a controlled comparison: available after experiments (M8).",
+    notes:
+      "Only from a completed controlled experiment (paired arm − baseline per seed, per 1,000 requests); never computed from observational traffic.",
   }),
 } as const satisfies Record<string, MetricDefinition>;
 

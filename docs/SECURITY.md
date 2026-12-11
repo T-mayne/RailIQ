@@ -21,7 +21,8 @@ not PCI DSS certified, has no network or acquiring approvals, and is not product
   (`import "server-only"`); service-role keys never in frontend code.
 - Stripe (V2): test keys only. Startup and adapter checks reject `sk_live_`/`rk_live_` keys and
   any live-mode object. `tests/unit/boundaries.test.ts` fails if live-key patterns appear in source.
-- Secrets scanning in CI (M3: add gitleaks or equivalent — dependency decision to be recorded).
+- Secret scanning: `npm run security:scan` (own script, no new dependency; ADR-044) over tracked
+  and untracked files and the `.next` build output, including the exact `.env.local` values.
 
 ## 3. Application security (M3+)
 
@@ -79,3 +80,16 @@ funds-custody service. **None of these is fulfilled by this prototype.**
 | Hidden simulator state unreachable from `lib/`                    | ✅ ESLint rule + test                       |
 | Pinned dependency versions                                        | ✅ `package.json` exact versions + lockfile |
 | Auth, RLS, rate limits, webhook signatures                        | ⏳ M3/M6                                    |
+
+## 9. M8b security / QA pass (V1 release check, 2026-12-10)
+
+| Check                                                                 | Evidence                                                                                                   |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Secret scan of repo + build output (`npm run security:scan`)          | 830 files, 4 `.env.local` secret values: no findings (two test fixtures carry `allow-fixture` markers)     |
+| `npm audit` (all / production only)                                   | 0 vulnerabilities / 0 vulnerabilities; all 18 dependencies pinned to exact versions                        |
+| Isolation sweep (merchant scope on every route family, key + session) | `tests/integration/isolation-sweep.test.ts` (memory + Postgres)                                            |
+| Experiment scope, roles, CSRF origin, bounds, rate limit, restart     | `tests/integration/experiments-api.test.ts` (memory + Postgres)                                            |
+| Log redaction                                                         | Server logs carry request id + error message only; no bodies, keys or cookies (reviewed `console.*` sites) |
+| Payload size limit                                                    | 64 KiB on every JSON body (`readJson`)                                                                     |
+| Lab abuse limits                                                      | ≤ 5,000 requests × 3 seeds × 4 arms; 1 running job per workspace; 10 starts per workspace per hour         |
+| Production gaps                                                       | §7 and [LIMITATIONS.md](LIMITATIONS.md); none fulfilled                                                    |

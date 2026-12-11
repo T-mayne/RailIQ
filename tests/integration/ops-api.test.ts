@@ -86,7 +86,7 @@ for (const { kind, enabled } of KINDS) {
       expect(r.body.processors[0].pricing.success_pct_bps).toBe(290);
       expect(r.body.processors[0].account.account_id).toBe("acct_nova_psp_a");
       expect(r.body.simulation.presets).toEqual(["outage", "degraded", "slow"]);
-      expect(r.body.simulation.unavailable.fee_change).toMatch(/pricing version/);
+      expect(r.body.simulation.unavailable.fee_change).toMatch(/experiment-only pricing option/);
       expect(JSON.stringify(r.body)).not.toMatch(/multiplier/); // hidden parameters never leak
     });
 

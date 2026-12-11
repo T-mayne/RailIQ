@@ -622,3 +622,27 @@ dl.kv dd .badge {
     animation: none !important;
   }
 }
+
+/* M8b experiments */
+.stack > * + * {
+  margin-top: 0.75rem;
+}
+.diff-chart {
+  margin: 0;
+}
+.diff-chart svg {
+  width: 100%;
+  height: auto;
+  max-width: 760px;
+}
+progress {
+  width: 100%;
+  max-width: 420px;
+  height: 10px;
+}
+.callout {
+  border-left: 4px solid var(--warn);
+  background: var(--warn-bg);
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius);
+}

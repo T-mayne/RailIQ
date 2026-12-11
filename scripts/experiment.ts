@@ -9,10 +9,7 @@
  * writes docs/reports/experiments/<key>.{md,json,csv}. The same definition is stored once; a
  * changed definition has a new id. Nothing here touches a real provider.
  */
-import { execSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { NOVACOMMERCE_V1 } from "../lib/config/merchant.ts";
 import {
   DEFAULT_LATENCY_PATH,
@@ -25,7 +22,8 @@ import { canonicalJson, experimentIdFor } from "../lib/experiments/definition.ts
 import { PostgresPaymentStore } from "../lib/store/postgres.ts";
 import type { Scope } from "../lib/store/types.ts";
 import { readEnvLocal } from "./env-local.ts";
-import { runAndStore, runExperiment, type RunnerDeps } from "./experiment-core.ts";
+import { softwareFingerprint } from "../simulator/lab/software.ts";
+import { runAndStore, runExperiment, type RunnerDeps } from "../simulator/lab/runner.ts";
 import { renderCsv, renderReport } from "./experiment-report.ts";
 
 const OUT = "docs/reports/experiments";
@@ -33,35 +31,12 @@ const SCOPE: Scope = { merchant_id: NOVACOMMERCE_V1.merchant_id, environment: "s
 const [cmd, target, ...rest] = process.argv.slice(2);
 const noStore = rest.includes("--no-store");
 
-/** SHA-256 over every source file that can affect results (identifies uncommitted code too). */
-function sourceSha256(): string {
-  const h = createHash("sha256");
-  const walk = (dir: string): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-      e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : [],
-    );
-  for (const f of ["lib", "simulator", "scripts"].flatMap(walk).sort())
-    h.update(f).update("\0").update(readFileSync(f)).update("\0");
-  return h.digest("hex");
-}
-
-function software() {
-  const source_sha256 = sourceSha256();
-  try {
-    const commit = execSync("git rev-parse --short=12 HEAD", { encoding: "utf8" }).trim();
-    const dirty = execSync("git status --porcelain", { encoding: "utf8" }).trim().length > 0;
-    return { commit, dirty, source_sha256 };
-  } catch {
-    return { commit: "unknown", dirty: true, source_sha256 };
-  }
-}
-
 const deps = (): RunnerDeps => {
   const t0 = Date.now();
   return {
     model: loadModelFile(DEFAULT_MODEL_PATH, NOVACOMMERCE_V1.no_history_approval_probability!),
     latency: loadLatencyFile(DEFAULT_LATENCY_PATH),
-    software: software(),
+    software: softwareFingerprint(),
     log: (m) => console.log(`  ${m} (${((Date.now() - t0) / 1000).toFixed(0)} s total)`),
   };
 };

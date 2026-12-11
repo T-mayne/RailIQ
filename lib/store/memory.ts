@@ -634,6 +634,16 @@ export class MemoryPaymentStore implements PaymentStore {
       .map(clone);
   }
 
+  async failRunningExperiments(error: string, at: string): Promise<string[]> {
+    const ids: string[] = [];
+    for (const e of this.experiments.values())
+      if (e.status === "running") {
+        Object.assign(e, { status: "failed", error, completed_at: at });
+        ids.push(e.experiment_id);
+      }
+    return ids;
+  }
+
   async listExperimentArms(scope: Scope, experimentId: string): Promise<ExperimentArmRow[]> {
     if (!(await this.getExperiment(scope, experimentId))) return [];
     return this.experimentArms

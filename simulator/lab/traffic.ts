@@ -5,12 +5,12 @@
  * and captures a share of authorized payments. All follow-up randomness is keyed by request id
  * (never by call order), so the same request gets the same follow-up decisions in every run.
  */
-import type { createPaymentService } from "../lib/api/payments-api.ts";
-import type { VirtualClock } from "../lib/clock.ts";
-import { rngFor } from "../lib/random/seeded.ts";
-import type { PaymentStore, Scope } from "../lib/store/types.ts";
-import type { generatePopulation } from "../simulator/generators/population.ts";
-import type { LocalSimulation } from "../simulator/runtime/local-world.ts";
+import type { createPaymentService } from "../../lib/api/payments-api.ts";
+import type { VirtualClock } from "../../lib/clock.ts";
+import { rngFor } from "../../lib/random/seeded.ts";
+import type { PaymentStore, Scope } from "../../lib/store/types.ts";
+import type { generatePopulation } from "../generators/population.ts";
+import type { LocalSimulation } from "../runtime/local-world.ts";
 
 export type PaymentService = ReturnType<typeof createPaymentService>;
 export type PopulationRequest = ReturnType<typeof generatePopulation>["requests"][number];
@@ -35,6 +35,8 @@ export interface TrafficOptions {
   log?: (msg: string) => void;
   /** Cooperative cancellation (M8b jobs): checked before every request. */
   signal?: AbortSignal;
+  /** Yield to the event loop every N requests (server jobs; in-memory runs never yield otherwise). */
+  yieldEvery?: number;
 }
 
 const PUMP_MS = 10_000;
@@ -67,8 +69,13 @@ export async function driveTraffic(o: TrafficOptions) {
   const http: Record<string, number> = {};
   let nextPump = Date.parse(o.clock.now().toISOString()) + PUMP_MS;
   let done = 0;
+  let sinceYield = 0;
   for (const r of o.requests) {
     if (o.signal?.aborted) throw new Error("cancelled");
+    if (o.yieldEvery && ++sinceYield >= o.yieldEvery) {
+      sinceYield = 0;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     while (nextPump <= Date.parse(r.created_at)) {
       o.clock.advanceTo(new Date(nextPump).toISOString());
       await pump();

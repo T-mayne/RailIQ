@@ -1,3 +1,4 @@
+import { createExperimentsApi, type ExperimentJobs } from "./experiments-api.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Clock } from "../clock.ts";
@@ -140,6 +141,8 @@ export interface ApiDeps {
   allowedOrigins?: string[];
   /** M7b SIMULATION ONLY: condition controls + per-payment scenarios (wired by server/). */
   simulation?: SimulationControls;
+  /** M8b: background experiment jobs (server only; absent in tests that do not need them). */
+  experiments?: ExperimentJobs;
   /** TEST ONLY: throw SimulatedCrash at a named point to exercise recovery. */
   faults?: (
     point: FaultPoint,
@@ -2063,9 +2066,18 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
     activePolicy,
   });
 
+  const experimentsApi = createExperimentsApi({
+    store: deps.store,
+    clock,
+    authorize,
+    ...(deps.experiments ? { jobs: deps.experiments } : {}),
+  });
+
   async function routeRead(req: Request, ctx: Ctx, path: string): Promise<Response | null> {
     const ops = await opsApi.route(req, ctx, path);
     if (ops) return ops;
+    const exp = await experimentsApi.route(req, ctx, path);
+    if (exp) return exp;
     const method = req.method;
     if (path === "/api/v1/session") {
       if (!deps.sessionSecret) throw new ApiError(404, "route_not_found", "No such endpoint");

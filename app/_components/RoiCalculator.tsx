@@ -39,8 +39,8 @@ export function RoiCalculator() {
         ROI calculator <span className="badge modeled">modeled</span>
       </h2>
       <p className="muted small" style={{ margin: 0 }}>
-        Assumptions, not observations. Defaults reproduce the spec example. Measured comparisons
-        arrive with experiments (M8).
+        Assumptions, not observations. Defaults reproduce the spec example. Measured, simulated
+        comparisons are in <a href="/experiments">Experiments</a>.
       </p>
       <div className="filters">
         {FIELDS.map((f) => (

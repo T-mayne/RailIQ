@@ -54,7 +54,7 @@ for (const { kind, enabled } of KINDS) {
       const body = { order_id: "o1", amount_minor: 100, currency: "USD", credential_id: "cred_x" };
       expect((await h.handler(post("/payments", null, body, "k1"))).status).toBe(401);
       expect((await h.handler(post("/payments", "rk_test_short", body, "k1"))).status).toBe(401);
-      const live = await h.handler(post("/payments", "sk_live_abcdefghijklmnop", body, "k1"));
+      const live = await h.handler(post("/payments", "sk_live_abcdefghijklmnop", body, "k1")); // security-scan: allow-fixture
       expect(live.status).toBe(401);
       expect((await live.json()).error.code).toBe("live_key_rejected");
       const unknown = await h.handler(post("/payments", `rk_test_${"A".repeat(43)}`, body, "k1"));

@@ -1007,6 +1007,13 @@ export class PostgresPaymentStore implements PaymentStore {
     return rows.map(toExperiment);
   }
 
+  async failRunningExperiments(error: string, at: string): Promise<string[]> {
+    const rows = await this.sql`update experiments set status = 'failed', error = ${error},
+        completed_at = ${at}
+      where status = 'running' returning experiment_id`;
+    return rows.map((r) => r.experiment_id as string);
+  }
+
   async listExperimentArms(scope: Scope, experimentId: string): Promise<ExperimentArmRow[]> {
     const rows = await this
       .sql`select a.* from experiment_arms a join experiments e using (experiment_id)

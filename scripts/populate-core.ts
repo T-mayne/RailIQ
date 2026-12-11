@@ -22,7 +22,7 @@ import {
   localWorldPopulation,
 } from "../simulator/runtime/local-world.ts";
 import { SCENARIOS } from "../simulator/scenarios/library.ts";
-import { driveTraffic } from "./traffic.ts";
+import { driveTraffic } from "../simulator/lab/traffic.ts";
 
 export interface PopulateOptions {
   store: PaymentStore;

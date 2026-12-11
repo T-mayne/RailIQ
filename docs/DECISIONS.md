@@ -665,7 +665,7 @@ shared condition and route outcome in two arms with different strategies.
 
 - **In-memory arms (M8 decision B):** each arm × seed runs the real payment service on a fresh
   `MemoryPaymentStore`, simulated world, breaker set and virtual clock, through the same traffic
-  driver as `npm run populate` (`scripts/traffic.ts`). Only results are stored.
+  driver as `npm run populate` (`simulator/lab/traffic.ts`; in `scripts/` until M8b). Only results are stored.
 - **Storage (migration 7):**
   - `experiments`: definition, SHA-256, status, manifest, paired comparisons;
   - `experiment_arms`: per arm × seed metrics, population hash, wall time.
@@ -690,3 +690,48 @@ shared condition and route outcome in two arms with different strategies.
 
 **Not stored:** experiment payments themselves. An arm can be replayed exactly from its manifest
 when a per-payment trace is needed.
+
+## ADR-043 Lab experiments as bounded in-process jobs (2026-12-10, accepted)
+
+**Decision.** `POST /api/v1/experiments` starts a lab run inside the server process
+(`simulator/lab/jobs.ts`, wired by `server/runtime.ts`), using the same runner and storage as the
+CLI.
+
+- **Bounds:** at most 5,000 requests, 3 seeds and 2–4 arms. Scenarios come from the reference
+  library only. Arms are built from fixed settings (strategy, retry, breaker, estimator, pricing).
+  The unsafe naive-resubmission comparator is not reachable from the API.
+- **Concurrency:** one running job per workspace, checked synchronously inside `start()` so two
+  concurrent requests cannot both start one. At most 10 lab starts per workspace per rolling
+  hour (429).
+- **Identity:** the definition hash is the id. Repeating an identical request returns the
+  existing run. An identical run that ended `failed` or `cancelled` is never overwritten (409).
+- **Responsiveness:** in-memory runs resolve only microtasks, so the runner yields to the event
+  loop every 50 requests. Measured: API reads took 85–124 ms during a 5,000 × 3 × 4 run, against
+  12–21 ms when idle.
+- **Restarts:** jobs live in memory. At startup every `running` row is marked `failed` ("server
+  restarted… not resumed"); runs are never resumed silently.
+
+**Alternatives rejected.** A separate worker process or queue: more moving parts than a
+single-instance prototype needs (ADR-031). Running CLI-sized experiments from the API: memory
+(≈ 2 GB per 100k arm) and fairness. Those stay CLI-only.
+
+## ADR-044 Security pass tooling and the B3 breaker finding (2026-12-10, accepted)
+
+**Secret scanning without a new dependency.** `npm run security:scan` (`scripts/security-scan.ts`)
+scans tracked files, untracked-but-not-ignored files and the `.next` build output for:
+
+- live-key shapes, real-shaped RailIQ test keys, private-key blocks, AWS keys and credentialed
+  URLs;
+- the exact values of the secrets in `.env.local`.
+
+The local Supabase default URL is allow-listed. Deliberate fake fixtures in tests carry an
+inline `security-scan: allow-fixture` marker, so every exception is visible in review. This
+replaces the "add gitleaks" note in SECURITY.md. The rules are fewer than gitleaks has, but there
+is no new supply-chain dependency (rule 11).
+
+**B3 (regional degradation) breaker finding.** The pre-registered B3 experiment showed that the
+breaker never opens for a UK-only PSP A degradation at prototype volumes: the regional window
+never reaches 30 requests in 60 s. **Decision: keep the V1 breaker configuration and record this
+as a known limitation.** The breaker is not re-tuned after seeing the result. A change of scope,
+minimum volume or window would be a new, versioned breaker config, evaluated by a new
+experiment. That is candidate work for M10 alongside drift and adaptive routing.

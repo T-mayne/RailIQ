@@ -9,20 +9,20 @@
  * finishes; they never reach the router.
  */
 import { createHash } from "node:crypto";
-import { generateTestApiKey } from "../lib/api/keys.ts";
-import { createPaymentService } from "../lib/api/payments-api.ts";
+import { generateTestApiKey } from "../../lib/api/keys.ts";
+import { createPaymentService } from "../../lib/api/payments-api.ts";
 import {
   applyFilter,
   summarize,
   type AnalyticsContext,
   type AnalyticsFilter,
   type RateValue,
-} from "../lib/analytics/compute.ts";
-import { VirtualClock } from "../lib/clock.ts";
-import { NOVACOMMERCE_V1, SYNTHETIC_FX_V1 } from "../lib/config/merchant.ts";
-import { CAPABILITY_REGISTRY_V1 } from "../lib/eligibility/registry.ts";
-import { emptyModel, type EstimatorModel } from "../lib/estimation/hierarchical.ts";
-import type { LatencyModel } from "../lib/estimation/latency.ts";
+} from "../../lib/analytics/compute.ts";
+import { VirtualClock } from "../../lib/clock.ts";
+import { NOVACOMMERCE_V1, SYNTHETIC_FX_V1 } from "../../lib/config/merchant.ts";
+import { CAPABILITY_REGISTRY_V1 } from "../../lib/eligibility/registry.ts";
+import { emptyModel, type EstimatorModel } from "../../lib/estimation/hierarchical.ts";
+import type { LatencyModel } from "../../lib/estimation/latency.ts";
 import {
   canonicalJson,
   definitionHash,
@@ -30,22 +30,18 @@ import {
   populationKey,
   ExperimentDefinition,
   type ArmSpec,
-} from "../lib/experiments/definition.ts";
-import { pairedDifference, type PairedDifference } from "../lib/experiments/stats.ts";
-import { BREAKER_V1 } from "../lib/health/breaker.ts";
-import { HealthMonitor } from "../lib/health/monitor.ts";
-import type { ProviderId, SyntheticCredential } from "../lib/payments/types.ts";
-import { policyIdFor } from "../lib/policies/policy.ts";
-import { PRICING_BOOKS } from "../lib/pricing/agreements.ts";
-import { MemoryPaymentStore } from "../lib/store/memory.ts";
-import type { CredentialRow, PaymentStore, Scope } from "../lib/store/types.ts";
-import { generatePopulation } from "../simulator/generators/population.ts";
-import {
-  LOCAL_WORLD,
-  localSimulation,
-  localWorldPopulation,
-} from "../simulator/runtime/local-world.ts";
-import { SCENARIOS } from "../simulator/scenarios/library.ts";
+} from "../../lib/experiments/definition.ts";
+import { pairedDifference, type PairedDifference } from "../../lib/experiments/stats.ts";
+import { BREAKER_V1 } from "../../lib/health/breaker.ts";
+import { HealthMonitor } from "../../lib/health/monitor.ts";
+import type { ProviderId, SyntheticCredential } from "../../lib/payments/types.ts";
+import { policyIdFor } from "../../lib/policies/policy.ts";
+import { PRICING_BOOKS } from "../../lib/pricing/agreements.ts";
+import { MemoryPaymentStore } from "../../lib/store/memory.ts";
+import type { CredentialRow, PaymentStore, Scope } from "../../lib/store/types.ts";
+import { generatePopulation } from "../generators/population.ts";
+import { LOCAL_WORLD, localSimulation, localWorldPopulation } from "../runtime/local-world.ts";
+import { SCENARIOS } from "../scenarios/library.ts";
 import { driveTraffic, type PopulationRequest } from "./traffic.ts";
 
 const SCOPE: Scope = { merchant_id: NOVACOMMERCE_V1.merchant_id, environment: "simulation" };
@@ -142,6 +138,8 @@ export interface RunnerDeps {
   log?: (msg: string) => void;
   onProgress?: (done: number, total: number) => void;
   signal?: AbortSignal;
+  /** Server jobs: yield to the event loop every N requests so the API stays responsive. */
+  yieldEvery?: number;
   /** Called after each arm × seed (used to store results progressively). */
   onArmResult?: (arm: ArmSpec, result: ArmSeedResult) => void | Promise<void>;
   /** Tests/evaluator only: inspect an arm's isolated store and simulator after it finishes. */
@@ -319,6 +317,7 @@ export async function runArm(
     authentication_completion: def.authentication_completion,
     followupLabel: "experiment_followup",
     ...(deps.signal ? { signal: deps.signal } : {}),
+    ...(deps.yieldEvery ? { yieldEvery: deps.yieldEvery } : {}),
     ...(arm.naive_resubmit
       ? {
           afterPayment: async (r, paymentId, call) => {
@@ -535,7 +534,14 @@ export async function runExperiment(
 export async function runAndStore(
   def: ExperimentDefinition,
   deps: RunnerDeps,
-  o: { store: PaymentStore; scope: Scope; kind: "reference" | "lab"; createdBy: string },
+  o: {
+    store: PaymentStore;
+    scope: Scope;
+    kind: "reference" | "lab";
+    createdBy: string;
+    /** Called once the 'running' row is written (before any arm runs). */
+    onRecorded?: () => void;
+  },
 ): Promise<ExperimentResult> {
   const parsed = ExperimentDefinition.parse(def);
   const experimentId = experimentIdFor(parsed);
@@ -555,6 +561,7 @@ export async function runAndStore(
     created_at: new Date().toISOString(),
     completed_at: null,
   });
+  o.onRecorded?.();
   try {
     const result = await runExperiment(parsed, {
       ...deps,

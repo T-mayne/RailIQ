@@ -13,6 +13,8 @@ import { PRICING_BOOK_V1 } from "../lib/pricing/agreements.ts";
 import { PostgresPaymentStore } from "../lib/store/postgres.ts";
 import { localSimulation, type LocalSimulation } from "../simulator/runtime/local-world.ts";
 import { CONDITION_PRESET_DEFS, simulationControls } from "../simulator/runtime/controls.ts";
+import { createExperimentJobs } from "../simulator/lab/jobs.ts";
+import { softwareFingerprint } from "../simulator/lab/software.ts";
 import { loadApprovalModel, loadLatencyModel } from "./model.ts";
 
 /**
@@ -78,14 +80,31 @@ function getRuntime(): Runtime | null {
   );
   const health = new HealthMonitor(systemClock, BREAKER_V1, (p) => accounts.get(p) ?? p);
   const store = PostgresPaymentStore.connect(env.DATABASE_URL);
+  const model = loadApprovalModel();
+  const latency = loadLatencyModel();
+  const experiments = createExperimentJobs({
+    store,
+    model,
+    latency,
+    software: () => softwareFingerprint(),
+    yieldEvery: 50,
+    log: (line) => console.log(JSON.stringify({ level: "info", component: "experiments", line })),
+  });
+  void experiments.recoverInterrupted(new Date().toISOString()).then(
+    (ids) =>
+      ids.length &&
+      console.log(JSON.stringify({ level: "warn", component: "experiments", marked_failed: ids })),
+    () => {},
+  );
   const service = createPaymentService({
     store,
     processors: simulation.processors,
     registry: CAPABILITY_REGISTRY_V1,
     pricing: PRICING_BOOK_V1,
     fx: SYNTHETIC_FX_V1,
-    model: loadApprovalModel(),
-    latency: loadLatencyModel(),
+    model,
+    latency,
+    experiments,
     preferenceFor: () => NOVACOMMERCE_V1.processor_preference,
     marginBpsFor: () => NOVACOMMERCE_V1.contribution_margin_bps,
     clock: systemClock,

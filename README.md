@@ -15,18 +15,19 @@ with evidence.
 
 ## Status
 
-| Milestone | Scope                                                                       | Status                         |
-| --------- | --------------------------------------------------------------------------- | ------------------------------ |
-| M1        | Docs, project setup, synthetic world, generator, adapter contract, PSP A    | Complete (committed)           |
-| M2        | PSP B and C, event delivery, scenario library, simulator QA                 | Complete (committed)           |
-| M3        | Next.js, Postgres migrations, state machine, payments API, idempotency      | Complete (committed)           |
-| M4        | Eligibility, pricing, approval estimator, decision evidence                 | Complete (committed)           |
-| M5        | Strategies, policies, one retry, authentication, leases and recovery        | Complete (committed)           |
-| M6        | Health metrics, circuit breakers, webhook ingestion, scheduler, outage demo | Complete (committed)           |
-| **M7a**   | Central metrics, read API, roles, Overview + Transactions console           | **Complete — awaiting review** |
-| **M7b**   | Processors, Routing, Analytics, Simulator screens; ops API; Playwright      | **Complete — awaiting review** |
-| M8        | Experiments (V1)                                                            | Planned                        |
-| M9–M14    | ML, adaptation, Stripe sandbox, reconciliation, Copilot, deploy (V2)        | Planned                        |
+| Milestone | Scope                                                                       | Status               |
+| --------- | --------------------------------------------------------------------------- | -------------------- |
+| M1        | Docs, project setup, synthetic world, generator, adapter contract, PSP A    | Complete (committed) |
+| M2        | PSP B and C, event delivery, scenario library, simulator QA                 | Complete (committed) |
+| M3        | Next.js, Postgres migrations, state machine, payments API, idempotency      | Complete (committed) |
+| M4        | Eligibility, pricing, approval estimator, decision evidence                 | Complete (committed) |
+| M5        | Strategies, policies, one retry, authentication, leases and recovery        | Complete (committed) |
+| M6        | Health metrics, circuit breakers, webhook ingestion, scheduler, outage demo | Complete (committed) |
+| M7a       | Central metrics, read API, roles, Overview + Transactions console           | Complete (committed) |
+| M7b       | Processors, Routing, Analytics, Simulator screens; ops API; Playwright      | Complete (committed) |
+| M8a       | Experiment engine, CLI, nine reference experiments A–F                      | Complete (committed) |
+| **M8b**   | Experiment lab screen + API, security/QA pass, V1 release docs              | **In progress**      |
+| M9–M14    | ML, adaptation, Stripe sandbox, reconciliation, Copilot, deploy (V2)        | Planned              |
 
 See [docs/BUILD_ROADMAP.md](docs/BUILD_ROADMAP.md) and
 [docs/REQUIREMENTS_TRACEABILITY.md](docs/REQUIREMENTS_TRACEABILITY.md).
@@ -104,6 +105,32 @@ curl -s -X POST http://localhost:3000/api/v1/payments \
   -H "Content-Type: application/json" \
   -d '{"order_id":"order_1","amount_minor":10000,"currency":"USD","credential_id":"<cred_ from the seed>"}'
 ```
+
+## Demo walkthrough (V1, local)
+
+Everything below runs on your machine against synthetic data (see
+[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) for the three-minute version).
+
+1. `npm run db:start && npm run db:reset && npm run db:seed` to start the local database and
+   create the synthetic merchant, users and a test key.
+2. `npm run populate`: 20,000 synthetic payments through the real API (run-tagged).
+3. `npm run experiment -- run all` (≈ 20 min) for the nine pre-registered reference experiments.
+   It writes `docs/reports/experiments/` and stores them.
+4. `npm run build && npx next start -p 3100`, then open `http://localhost:3100/login` and sign
+   in as **analyst**.
+5. **Overview:** live metrics from stored payments. "Incremental contribution / 1,000 requests"
+   is the north star, taken from reference experiment A and labelled with its id.
+6. **Transactions → a payment:** the routing decision trace (candidates, exclusions, estimates,
+   versions) and the event timeline.
+7. **Processors** (as admin): start a PSP A outage and watch breakers and routing change.
+8. **Experiments:** run a lab comparison (≤ 5,000 requests × 3 seeds × 4 arms). Read the paired
+   authorization and contribution uplifts with 95% intervals, the caveats and the manifest;
+   export CSV/JSON. Open the reference experiments, including the results that go against
+   RailIQ (A, B3, D).
+9. `npm run experiment -- verify a_baseline` re-runs a stored experiment and checks the results
+   are identical.
+
+Known limitations: [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
 ## Repository layout
 

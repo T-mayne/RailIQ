@@ -175,8 +175,10 @@ export function createOpsApi(deps: OpsDeps) {
                 presets: CONDITION_PRESETS,
                 active: deps.simulation.activeWindows(),
                 unavailable: {
-                  drift: "approval drift scenarios are offline-only until M8 experiments",
-                  fee_change: "a fee change needs a new pricing version (M8)",
+                  drift:
+                    "live drift stays off; drift scenarios run as experiment arms (Experiments)",
+                  fee_change:
+                    "live pricing is versioned; the PSP B fee change runs as an experiment-only pricing option (Experiments)",
                 },
               }
             : null,

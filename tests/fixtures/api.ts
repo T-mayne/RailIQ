@@ -31,6 +31,13 @@ import type { Injection, Scenario } from "../../simulator/scenarios/scenario.ts"
 import { smallPopulation } from "./world.ts";
 import type { SimulationControls } from "../../lib/api/ops-api.ts";
 import { CONDITION_PRESET_DEFS, SCENARIO_INJECTIONS } from "../../simulator/runtime/controls.ts";
+import { createExperimentJobs } from "../../simulator/lab/jobs.ts";
+import {
+  DEFAULT_LATENCY_PATH,
+  DEFAULT_MODEL_PATH,
+  loadLatencyFile,
+  loadModelFile,
+} from "../../lib/estimation/model-file.ts";
 
 export const NOVA: Scope = { merchant_id: "merchant_nova", environment: "simulation" };
 export const OTHER: Scope = { merchant_id: "merchant_other", environment: "simulation" };
@@ -159,6 +166,8 @@ export interface HarnessOptions {
   windows?: ConditionWindow[];
   /** M7: tag this service's payments and operations with a run (created by the harness). */
   runId?: string;
+  /** M8b: attach background experiment jobs (trained model, real runner) to this store. */
+  experiments?: boolean;
 }
 
 /** Synthetic webhook signing secrets used by the harness (not real credentials). */
@@ -190,6 +199,8 @@ export interface Harness {
   channels: Record<ProviderId, EventDeliveryChannel>;
   /** Deliver every webhook due now through the real HTTP handler. */
   deliverWebhooks(): Promise<Array<{ envelope: DeliveryEnvelope; status: number; body: unknown }>>;
+  /** M8b: experiment jobs (only with `experiments: true`). */
+  jobs: ReturnType<typeof createExperimentJobs> | null;
   close(): Promise<void>;
 }
 
@@ -322,8 +333,18 @@ export async function makeHarness(
       new EventDeliveryChannel(processors[pid], scenario, clock, TEST_WEBHOOK_SECRETS[pid]),
     ]),
   ) as Record<ProviderId, EventDeliveryChannel>;
+  const jobs = o.experiments
+    ? createExperimentJobs({
+        store,
+        model: loadModelFile(DEFAULT_MODEL_PATH, NOVACOMMERCE_V1.no_history_approval_probability!),
+        latency: loadLatencyFile(DEFAULT_LATENCY_PATH),
+        software: () => ({ commit: "test", dirty: true }),
+        yieldEvery: 50,
+      })
+    : null;
   const service = createPaymentService({
     store,
+    ...(jobs ? { experiments: jobs } : {}),
     processors,
     registry: CAPABILITY_REGISTRY_V1,
     pricing: PRICING_BOOK_V1,
@@ -413,6 +434,7 @@ export async function makeHarness(
         [provider]: injection,
       };
     },
+    jobs,
     close,
   };
 }

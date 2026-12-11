@@ -17,7 +17,7 @@ import { REFERENCE_EXPERIMENTS } from "../../lib/experiments/catalog.ts";
 import { pairedDifference, tCritical975 } from "../../lib/experiments/stats.ts";
 import { PolicyDraft } from "../../lib/policies/policy.ts";
 import type { AttemptRow } from "../../lib/store/types.ts";
-import { runAndStore, runExperiment, type RunnerDeps } from "../../scripts/experiment-core.ts";
+import { runAndStore, runExperiment, type RunnerDeps } from "../../simulator/lab/runner.ts";
 import {
   makeHarness,
   NOVA,
@@ -283,3 +283,25 @@ for (const { kind, enabled } of KINDS) {
     }, 60_000);
   });
 }
+
+describe("M8b lab definitions", () => {
+  it("every lab scenario exists in the simulator library and lab arms build valid definitions", async () => {
+    const { SCENARIOS } = await import("../../simulator/scenarios/library.ts");
+    const { LAB_SCENARIOS, labDefinition } = await import("../../lib/experiments/lab.ts");
+    for (const id of Object.keys(LAB_SCENARIOS)) expect(SCENARIOS).toHaveProperty(id);
+    const d = labDefinition({
+      scenario_id: "psp_a_outage",
+      size: 500,
+      seeds: [4, 5],
+      arms: [
+        { strategy: "static_primary", retry_budget: 0, breaker: false },
+        { strategy: "expected_contribution", pricing_book: "b_increase", estimator: "raw" },
+      ],
+      baseline: 0,
+    });
+    expect(d.baseline_arm).toBe("sp_r0_b0_smoothed_v1");
+    expect(d.arms[1]!.arm_id).toBe("ec_r1_b1_raw_b_increase");
+    expect(d.arms.every((a) => a.naive_resubmit === false)).toBe(true);
+    expect(d.population.start).toBe("2026-11-12T00:00:00.000Z");
+  });
+});

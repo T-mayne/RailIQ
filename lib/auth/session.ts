@@ -81,6 +81,7 @@ export const PERMISSIONS = {
   export: ["viewer", "analyst", "admin"],
   simulate: ["analyst", "admin"],
   draft_policy: ["analyst", "admin"],
+  run_experiment: ["analyst", "admin"],
   activate_policy: ["admin"],
   control_simulation: ["admin"],
   run_recovery: ["admin"],

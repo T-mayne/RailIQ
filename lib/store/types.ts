@@ -525,6 +525,8 @@ export interface PaymentStore {
   getExperiment(scope: Scope, experimentId: string): Promise<ExperimentRow | null>;
   listExperiments(scope: Scope, limit: number): Promise<ExperimentRow[]>;
   listExperimentArms(scope: Scope, experimentId: string): Promise<ExperimentArmRow[]>;
+  /** Startup: experiments left 'running' by a previous process become 'failed' (never resumed). */
+  failRunningExperiments(error: string, at: string): Promise<string[]>;
   insertUser(row: UserRow): Promise<void>;
   getUser(userId: string): Promise<UserRow | null>;
   listUsers(scope: Scope): Promise<UserRow[]>;

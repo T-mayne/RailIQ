@@ -3,7 +3,7 @@
  * differences, caveats, manifest, reproduce command). Interpretation is written by a person
  * from these numbers, never generated here.
  */
-import type { ArmMetrics, ExperimentResult } from "./experiment-core.ts";
+import type { ArmMetrics, ExperimentResult } from "../simulator/lab/runner.ts";
 
 const usd = (minor: number) =>
   `${minor < 0 ? "−" : ""}$${(Math.abs(minor) / 100).toLocaleString("en-US", {

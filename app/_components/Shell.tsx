@@ -9,7 +9,7 @@ const NAV: Array<{ href: string; label: string; key: string; soon?: string }> = 
   { href: "/processors", label: "Processors", key: "processors" },
   { href: "/routing", label: "Routing", key: "routing" },
   { href: "/analytics", label: "Analytics", key: "analytics" },
-  { href: "#", label: "Experiments", key: "experiments", soon: "M8" },
+  { href: "/experiments", label: "Experiments", key: "experiments" },
   { href: "/simulator", label: "Simulator", key: "simulator" },
   { href: "#", label: "Copilot", key: "copilot", soon: "M13" },
   { href: "/developers", label: "Developers", key: "developers" },

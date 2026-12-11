@@ -87,6 +87,18 @@ open → `health_blocked` → clear → probes → ramp). Scripted: `npm run dem
 | Populate            | `tests/integration/populate.test.ts`        | Same arguments → identical facts and summary; every payment tagged with the run; manifest recorded; 0 duplicates; repeat refused                                                                                                                                                                                                       |
 | Schema (M7)         | `tests/integration/postgres-schema.test.ts` | Run immutability after completion, no delete, kind check; role check; run foreign key                                                                                                                                                                                                                                                  |
 
+### Added in M8b
+
+| Suite                  | File                                        | What it proves                                                                                                                                                                                                                                                             |
+| ---------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Experiments API (both) | `tests/integration/experiments-api.test.ts` | Viewer/API key cannot start; Origin enforced; bounds and unsafe comparators rejected; start → progress → completed with stored arms; dedup; one job per workspace; cancel recorded; rate limit; restart marks running failed; CSV/JSON export; other merchant sees nothing |
+| Isolation sweep (both) | `tests/integration/isolation-sweep.test.ts` | Another merchant (API key and admin session) gets 404 on every NOVA resource route, cannot mutate any of them, and no list/aggregate route contains a NOVA identifier                                                                                                      |
+| Lab definitions        | `tests/integration/experiments.test.ts`     | Every lab scenario exists in the simulator library; lab arms build valid definitions with deterministic arm ids and no naive comparator                                                                                                                                    |
+| Console (Playwright)   | `tests/e2e/experiments.spec.ts`             | Analyst runs a lab experiment from the form and reads results + CSV; analyst cancels a run; viewer cannot start; reference A opens from the list and from the Overview north star                                                                                          |
+
+**Running long suites locally:** use `caffeinate -is` on macOS. A sleeping machine suspends the
+process and makes tests time out (M8b report §1).
+
 ### Added in M8a
 
 | Suite                  | File                                        | What it proves                                                                                                                                                                                                                                                                                                                                                                                 |

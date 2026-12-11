@@ -44,7 +44,7 @@ describe("server environment", () => {
   });
 
   it("refuses remote databases and never echoes the value in errors", () => {
-    const secretUrl = "postgresql://user:hunter2@db.example.com:5432/prod";
+    const secretUrl = "postgresql://user:hunter2@db.example.com:5432/prod"; // security-scan: allow-fixture
     expect(() => loadServerEnv({ DATABASE_URL: secretUrl })).toThrow(/DATABASE_URL/);
     try {
       loadServerEnv({ DATABASE_URL: secretUrl });

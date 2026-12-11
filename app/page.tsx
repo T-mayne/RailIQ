@@ -75,6 +75,66 @@ interface ProcRow {
   estimated_fees: number;
 }
 
+interface NorthStar {
+  experiment_id: string;
+  arm_label: string;
+  baseline_label: string;
+  mean: number;
+  ci95: [number, number] | null;
+  is_baseline: boolean;
+}
+
+/**
+ * North star (spec §02/§17): incremental contribution per 1,000 requests vs a comparable
+ * baseline. Only a completed controlled experiment can supply it, so it comes from the stored
+ * reference experiment A for the strategy the effective policy uses, labelled with its id.
+ */
+async function northStar(strategy: string): Promise<NorthStar | null> {
+  const list = await apiGet<{
+    data: Array<{ experiment_id: string; experiment_key: string; status: string }>;
+  }>("/experiments", { kind: "reference" });
+  const a = list.data.find((e) => e.experiment_key === "a_baseline" && e.status === "completed");
+  if (!a) return null;
+  const d = await apiGet<{
+    definition: {
+      baseline_arm: string;
+      arms: Array<{ arm_id: string; label: string; strategy: string }>;
+    };
+    comparisons: Array<{
+      arm_id: string;
+      metric: string;
+      diff: { mean: number; ci95: [number, number] | null };
+    }>;
+  }>(`/experiments/${a.experiment_id}`);
+  const baseline = d.definition.arms.find((x) => x.arm_id === d.definition.baseline_arm)!;
+  const arm = d.definition.arms.find((x) => x.strategy === strategy);
+  if (!arm) return null;
+  if (arm.arm_id === baseline.arm_id)
+    return {
+      experiment_id: a.experiment_id,
+      arm_label: arm.label,
+      baseline_label: baseline.label,
+      mean: 0,
+      ci95: null,
+      is_baseline: true,
+    };
+  const c = d.comparisons.find(
+    (x) => x.arm_id === arm.arm_id && x.metric === "contribution_per_1000_requests",
+  );
+  if (!c) return null;
+  return {
+    experiment_id: a.experiment_id,
+    arm_label: arm.label,
+    baseline_label: baseline.label,
+    mean: c.diff.mean,
+    ci95: c.diff.ci95,
+    is_baseline: false,
+  };
+}
+
+const signedUsd = (minor: number) =>
+  `${minor >= 0 ? "+" : "−"}${fmtUsdMinor(Math.round(Math.abs(minor)))}`;
+
 export default async function Overview({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const me = await getMe();
   const ui = pick(await searchParams);
@@ -99,6 +159,8 @@ export default async function Overview({ searchParams }: { searchParams: Promise
         by: bucket === "hour" ? "traffic_hour" : "traffic_day",
       }),
     ]);
+    const policies = await apiGet<{ effective: { strategy: string } }>("/routing/policies");
+    const ns = await northStar(policies.effective.strategy);
     const m = s.summary;
     const empty = m.payment_requests === 0;
     return (
@@ -181,9 +243,18 @@ export default async function Overview({ searchParams }: { searchParams: Promise
                   sub="captured × margin − estimated fees"
                 />
                 <Kpi
-                  label="Incremental vs baseline"
-                  value="—"
-                  sub="Needs a controlled comparison: available after experiments (M8)"
+                  label="Incremental contribution / 1,000 requests"
+                  modeled
+                  value={ns ? (ns.is_baseline ? "baseline" : signedUsd(ns.mean)) : "—"}
+                  href={ns ? `/experiments/${ns.experiment_id}` : "/experiments"}
+                  title="North star: from a completed controlled experiment, not from the traffic above"
+                  sub={
+                    ns
+                      ? ns.is_baseline
+                        ? `The active strategy is the baseline of ${ns.experiment_id}`
+                        : `${ns.arm_label} vs ${ns.baseline_label}${ns.ci95 ? ` (95% CI ${signedUsd(ns.ci95[0])} to ${signedUsd(ns.ci95[1])})` : ""} · simulated experiment ${ns.experiment_id}`
+                      : "Unavailable: no completed experiment covers the active strategy"
+                  }
                 />
                 <Kpi
                   label="Processing fees"
