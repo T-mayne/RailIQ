@@ -26,7 +26,7 @@ with evidence.
 | M7a       | Central metrics, read API, roles, Overview + Transactions console           | Complete (committed) |
 | M7b       | Processors, Routing, Analytics, Simulator screens; ops API; Playwright      | Complete (committed) |
 | M8a       | Experiment engine, CLI, nine reference experiments A–F                      | Complete (committed) |
-| **M8b**   | Experiment lab screen + API, security/QA pass, V1 release docs              | **In progress**      |
+| M8b       | Experiment lab screen + API, security/QA pass, V1 release docs              | Complete (committed) |
 | M9–M14    | ML, adaptation, Stripe sandbox, reconciliation, Copilot, deploy (V2)        | Planned              |
 
 See [docs/BUILD_ROADMAP.md](docs/BUILD_ROADMAP.md) and
@@ -163,3 +163,7 @@ docs/         PRD, architecture, specs, ADRs, OpenAPI, traceability, full master
 - [Experiment methodology](docs/EXPERIMENT_METHODOLOGY.md) · [Security](docs/SECURITY.md) · [Test plan](docs/TEST_PLAN.md)
 - [Build roadmap](docs/BUILD_ROADMAP.md) · [Decisions (ADRs)](docs/DECISIONS.md) · [Traceability](docs/REQUIREMENTS_TRACEABILITY.md)
 - [Milestone 1 report](docs/reports/M1_COMPLETION_REPORT.md) · [Milestone 2 report](docs/reports/M2_COMPLETION_REPORT.md) · [Simulator QA](docs/reports/SIMULATOR_QA_M2.md)
+
+## Licence
+
+[MIT](LICENSE). RailIQ is a research prototype on synthetic data. It is not production software, not PCI DSS assessed, and must not process real payments.

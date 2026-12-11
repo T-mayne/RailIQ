@@ -1,8 +1,8 @@
 # RailIQ v1.0.0 — release notes (local, non-production)
 
 **Rail Analysis Labs, Experiment 001.** A simulation-first payment orchestration research
-prototype. Synthetic data and simulated processors only. Nothing has been deployed or
-published, and this tag lives only in the local repository.
+prototype. Synthetic data and simulated processors only. Nothing has been deployed; there is
+no hosted demo. The source is published on GitHub under the MIT licence.
 
 ## What V1 contains (M1–M8)
 
@@ -38,3 +38,17 @@ See [M8b report §3](reports/M8B_COMPLETION_REPORT.md) for the exact commands an
 
 ML model (M9), adaptive routing (M10), Stripe sandbox (M11), reconciliation (M12), Copilot
 (M13), deployment (M14). Full list: [LIMITATIONS.md](LIMITATIONS.md).
+
+## History note
+
+Before publishing (2026-12-10) the commit author email was changed to a GitHub noreply address,
+which rewrote every commit hash. Older documents and the experiment manifests (`software.commit`)
+cite pre-rewrite hashes. The manifests are immutable records and were left unchanged. Their
+`source_sha256` still identifies the exact source. Mapping:
+
+| Milestone | Old hash       | New hash  |
+| --------- | -------------- | --------- |
+| M1        | `105edb7`      | `f3f6e23` |
+| M6        | `4d03acd`      | `2acd118` |
+| M7        | `c651eeeb03e5` | `adc6304` |
+| M8a       | `8967ab0`      | `1823e84` |

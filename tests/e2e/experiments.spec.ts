@@ -31,7 +31,10 @@ test("analyst runs a small lab experiment from the form and reads the results", 
   page,
 }) => {
   await signIn(page, "analyst");
-  await page.getByRole("link", { name: "Experiments", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Experiments", exact: true })
+    .click();
   await expect(page.getByRole("heading", { level: 1, name: "Experiments" })).toBeVisible();
   await page.getByLabel("Requests per seed").fill("200");
   await page.getByLabel("Seeds (comma separated)").fill("1, 2");
@@ -74,7 +77,8 @@ test("analyst cancels a running experiment; it stays on record as cancelled", as
   await expect(page.getByRole("heading", { name: "Running" })).toBeVisible();
   await page.getByRole("button", { name: "Cancel run" }).click();
   await expect(page.getByText(/This run ended as/)).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText("cancelled", { exact: true })).toBeVisible();
+  await expect(page.getByText("cancelled", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/This run ended as/)).toContainText("cancelled");
 });
 
 test("viewer reads experiments but cannot start one (UI and server)", async ({ page }) => {
