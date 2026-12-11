@@ -18,6 +18,10 @@ trap 'rm -f "$DUMP"' EXIT
 
 : "${TARGET_DATABASE_URL:?Set TARGET_DATABASE_URL to the hosted database URL (with sslmode=require)}"
 case "$TARGET_DATABASE_URL" in
+  postgres://* | postgresql://*) ;;
+  *) echo "Refusing: TARGET_DATABASE_URL is not a postgres:// connection string (paste the Supabase session pooler URL)." >&2; exit 1 ;;
+esac
+case "$TARGET_DATABASE_URL" in
   *@localhost[:/]* | *@127.0.0.1[:/]*) ;;
   *sslmode=require* | *sslmode=verify-ca* | *sslmode=verify-full*) ;;
   *) echo "Refusing: a hosted TARGET_DATABASE_URL must include sslmode=require." >&2; exit 1 ;;
