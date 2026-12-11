@@ -964,6 +964,7 @@ components:
                   webhook_rejected,
                   forbidden,
                   forbidden_origin,
+                  disabled_in_public_demo,
                   result_too_large,
                   duplicate_order,
                   credential_not_found,

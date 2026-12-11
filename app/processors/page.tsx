@@ -116,6 +116,7 @@ export default async function Processors({
           {p.simulation ? (
             <ConditionControls
               canControl={me.permissions.includes("control_simulation")}
+              publicDemo={me.public_demo}
               presets={p.simulation.presets}
               active={p.simulation.active}
               unavailable={p.simulation.unavailable}

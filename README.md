@@ -128,7 +128,7 @@ All randomness is seeded.
 - [Experiment methodology](docs/EXPERIMENT_METHODOLOGY.md) · [Reference results](docs/reports/experiments/)
 - [API](docs/API_SPEC.md) · [OpenAPI](docs/openapi/openapi.yaml) · [Data dictionary](docs/DATA_DICTIONARY.md)
 - [Design decisions](docs/DECISIONS.md) · [Engineering principles](docs/ENGINEERING_PRINCIPLES.md)
-- [Security](docs/SECURITY.md) · [Test plan](docs/TEST_PLAN.md) · [Limitations](docs/LIMITATIONS.md)
+- [Security](docs/SECURITY.md) · [Test plan](docs/TEST_PLAN.md) · [Limitations](docs/LIMITATIONS.md) · [Deployment](docs/DEPLOYMENT.md)
 - [Product requirements](docs/PRD.md) · [Roadmap](docs/ROADMAP.md)
 
 ## Status

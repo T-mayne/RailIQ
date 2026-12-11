@@ -6,7 +6,7 @@
   "description": "RailIQ: simulation-first multiprocessor payment orchestration research prototype (Rail Analysis Labs, Experiment 001). Non-production.",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22 <25"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.next.json",
@@ -42,7 +42,10 @@
     "demo:outage": "tsx scripts/outage-demo.ts",
     "security:scan": "tsx scripts/security-scan.ts",
     "experiment": "tsx scripts/experiment.ts",
-    "populate": "tsx scripts/populate.ts"
+    "populate": "tsx scripts/populate.ts",
+    "secrets:generate": "tsx scripts/generate-secrets.ts",
+    "db:publish": "bash scripts/publish-db.sh",
+    "heroku-postbuild": "npm run bootstrap && npm run train && sha256sum -c deploy/model.sha256 && npm run build"
   },
   "dependencies": {
     "next": "16.5.1",

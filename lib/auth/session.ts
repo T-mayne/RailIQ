@@ -67,11 +67,12 @@ export function readCookie(header: string | null, name: string): string | undefi
   return undefined;
 }
 
-export function sessionCookie(token: string, maxAgeMs = SESSION_TTL_MS): string {
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
+/** `secure` adds the Secure attribute (hosted over HTTPS, ADR-045). */
+export function sessionCookie(token: string, maxAgeMs = SESSION_TTL_MS, secure = false): string {
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? "; Secure" : ""}`;
 }
-export const clearedSessionCookie = () =>
-  `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
+export const clearedSessionCookie = (secure = false) =>
+  `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? "; Secure" : ""}`;
 
 // ------------------------------------------------------------------------------- permissions
 

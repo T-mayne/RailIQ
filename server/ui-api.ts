@@ -47,6 +47,8 @@ export interface Me {
   user: { user_id: string; display_name: string } | null;
   scope: { merchant_id: string; environment: string };
   permissions: string[];
+  /** ADR-045: hosted public demo; shared-state mutations are disabled for every role. */
+  public_demo: boolean;
 }
 
 export const getMe = () => apiGet<Me>("/me");

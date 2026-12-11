@@ -168,6 +168,8 @@ export interface HarnessOptions {
   runId?: string;
   /** M8b: attach background experiment jobs (trained model, real runner) to this store. */
   experiments?: boolean;
+  /** ADR-045: public demo restrictions (no mutations except simulated payments; rate limits). */
+  publicDemo?: boolean;
 }
 
 /** Synthetic webhook signing secrets used by the harness (not real credentials). */
@@ -363,6 +365,7 @@ export async function makeHarness(
     sessionSecret: TEST_SESSION_SECRET,
     simulation,
     ...(o.runId ? { runId: o.runId } : {}),
+    ...(o.publicDemo ? { publicDemo: true } : {}),
     faults: (point) => {
       if (armed && armed.point === point && --armed.remaining === 0) {
         armed = null;

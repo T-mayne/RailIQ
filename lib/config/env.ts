@@ -1,17 +1,25 @@
 import { z } from "zod";
 
 /**
- * Server environment, validated once at startup (spec SET-02). Nothing here is required for
- * tests or the CLI demos. The Next.js server needs DATABASE_URL (local Postgres only in M3);
- * without it every API call returns 503 database_not_configured.
+ * Server environment, validated once at startup. Nothing here is required for tests or the CLI
+ * demos. The Next.js server needs DATABASE_URL; without it every API call returns 503
+ * database_not_configured.
+ *
+ * `RAILIQ_DEPLOYMENT` (ADR-045): `local` (default) only connects to a local database.
+ * `public_demo` may use a hosted database, but only over TLS, and requires every server secret.
  */
-const EnvSchema = z.object({
+const BaseSchema = z.object({
   RAILIQ_ENVIRONMENT: z.enum(["simulation"]).default("simulation"),
-  /** Local Supabase Postgres, e.g. postgresql://postgres:postgres@127.0.0.1:54322/postgres */
+  RAILIQ_DEPLOYMENT: z.enum(["local", "public_demo"]).default("local"),
+  /** public_demo: the site's public https origin; cookie mutations must come from it. */
+  RAILIQ_PUBLIC_ORIGIN: z
+    .string()
+    .regex(/^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/, "must be an https origin without a path")
+    .optional(),
+  /** e.g. postgresql://postgres:postgres@127.0.0.1:54322/postgres */
   DATABASE_URL: z
     .string()
     .regex(/^postgres(ql)?:\/\//, "must be a postgres:// URL")
-    .refine((u) => isLocalHost(u), "M3 only connects to a local database")
     .optional(),
   /**
    * Simulation-only admin token for /api/internal/* (recovery run, simulated fault control).
@@ -34,7 +42,44 @@ const EnvSchema = z.object({
     .regex(/^adm_test_[A-Za-z0-9_-]{43}$/, "must be an adm_test_ token")
     .optional(),
 });
-export type ServerEnv = z.infer<typeof EnvSchema>;
+
+const EnvSchema = BaseSchema.superRefine((env, ctx) => {
+  const url = env.DATABASE_URL;
+  if (env.RAILIQ_DEPLOYMENT === "local") {
+    if (url && !isLocalHost(url))
+      ctx.addIssue({
+        code: "custom",
+        path: ["DATABASE_URL"],
+        message: "local mode only connects to a local database",
+      });
+    return;
+  }
+  if (!url)
+    ctx.addIssue({ code: "custom", path: ["DATABASE_URL"], message: "required in public_demo" });
+  else if (!isLocalHost(url) && !requiresTls(url))
+    ctx.addIssue({
+      code: "custom",
+      path: ["DATABASE_URL"],
+      message: "a hosted database needs sslmode=require",
+    });
+  for (const k of [
+    "RAILIQ_SESSION_SECRET",
+    "RAILIQ_ADMIN_TOKEN",
+    "RAILIQ_SIM_WEBHOOK_SECRET",
+    "RAILIQ_PUBLIC_ORIGIN",
+  ] as const)
+    if (!env[k]) ctx.addIssue({ code: "custom", path: [k], message: "required in public_demo" });
+});
+export type ServerEnv = z.infer<typeof BaseSchema>;
+
+function requiresTls(url: string): boolean {
+  try {
+    const mode = new URL(url).searchParams.get("sslmode");
+    return mode === "require" || mode === "verify-ca" || mode === "verify-full";
+  } catch {
+    return false;
+  }
+}
 
 function isLocalHost(url: string): boolean {
   try {

@@ -66,12 +66,14 @@ export function PolicyWorkbench({
   strategies,
   credentials,
   permissions,
+  publicDemo = false,
 }: {
   policies: PolicyRow[];
   effective: PolicyRow;
   strategies: string[];
   credentials: Credential[];
   permissions: string[];
+  publicDemo?: boolean;
 }) {
   const router = useRouter();
   const canDraft = permissions.includes("draft_policy");
@@ -160,7 +162,9 @@ export function PolicyWorkbench({
         <h3 id="versions-h">Versions</h3>
         {!canActivate ? (
           <p className="muted small">
-            Activation and rollback are admin-only (enforced by the server).
+            {publicDemo
+              ? "Disabled in the public demo so visitors cannot change what others see. Run RailIQ locally to try it."
+              : "Activation and rollback are admin-only (enforced by the server)."}
           </p>
         ) : null}
         {policies.length === 0 ? (
@@ -256,7 +260,11 @@ export function PolicyWorkbench({
         <p className="muted small">
           Starts from the effective policy. Preview scores a hypothetical payment with the real
           routing engine and stores nothing; saving creates a new immutable draft version.
-          {!canDraft ? " Your role can preview but not save drafts." : ""}
+          {!canDraft
+            ? publicDemo
+              ? " Saving drafts is disabled in the public demo; previews still work."
+              : " Your role can preview but not save drafts."
+            : ""}
         </p>
         <div className="form-grid">
           <label>

@@ -11,6 +11,7 @@ const ROLE_TEXT: Record<string, string> = {
 };
 
 export default function LoginPage() {
+  const publicDemo = process.env.RAILIQ_DEPLOYMENT === "public_demo";
   return (
     <main className="login">
       <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
@@ -19,12 +20,14 @@ export default function LoginPage() {
         >
           <Logo />
         </span>
-        <h1>RailIQ: local demo sign-in</h1>
+        <h1>{publicDemo ? "RailIQ: public demo" : "RailIQ: local demo sign-in"}</h1>
       </div>
       <p className="banner" role="note" style={{ borderRadius: 8, border: "1px solid #fde68a" }}>
         <strong>Simulation only.</strong> Synthetic merchant, synthetic data and simulated
-        providers. These are synthetic demo users without passwords, for this local prototype only.
-        Real authentication is planned for the hosted demo.
+        providers. These are synthetic demo users without passwords.{" "}
+        {publicDemo
+          ? "In the public demo every role can browse and submit simulated payments; controls that would change shared settings (outages, policies, new experiments) are disabled."
+          : "Real authentication is planned for the hosted demo."}
       </p>
       <div className="card grid">
         <h2>Choose a role</h2>

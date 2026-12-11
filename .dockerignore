@@ -1,0 +1,17 @@
+node_modules
+.next
+data/generated
+coverage
+test-results
+playwright-report
+.env
+.env.*
+!.env.example
+.git
+.claude
+CLAUDE.md
+AGENTS.md
+docs/spec
+docs/BUILD_ROADMAP.md
+docs/DEMO_SCRIPT.md
+docs/reports/*_COMPLETION_REPORT.md

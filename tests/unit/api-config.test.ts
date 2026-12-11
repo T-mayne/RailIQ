@@ -31,6 +31,7 @@ describe("server environment", () => {
   it("defaults to simulation and accepts a local database URL", () => {
     expect(loadServerEnv({})).toEqual({
       RAILIQ_ENVIRONMENT: "simulation",
+      RAILIQ_DEPLOYMENT: "local",
       RAILIQ_WORKER_INTERVAL_MS: 5_000,
     });
     expect(loadServerEnv({ RAILIQ_WORKER_INTERVAL_MS: "0" }).RAILIQ_WORKER_INTERVAL_MS).toBe(0);
@@ -52,6 +53,35 @@ describe("server environment", () => {
       expect(String(e)).not.toContain("hunter2");
     }
     expect(() => loadServerEnv({ RAILIQ_ENVIRONMENT: "production" })).toThrow();
+  });
+
+  it("public_demo allows a hosted database only over TLS and requires every server secret", () => {
+    const secrets = {
+      RAILIQ_SESSION_SECRET: "sess_sim_" + "a".repeat(43),
+      RAILIQ_ADMIN_TOKEN: "adm_test_" + "b".repeat(43),
+      RAILIQ_SIM_WEBHOOK_SECRET: "whsec_sim_" + "c".repeat(43),
+      RAILIQ_PUBLIC_ORIGIN: "https://railiq.example.app",
+    };
+    const hosted = "postgresql://app:pw@db.example.com:5432/postgres"; // security-scan: allow-fixture
+    const demo = { RAILIQ_DEPLOYMENT: "public_demo", ...secrets };
+    expect(
+      loadServerEnv({ ...demo, DATABASE_URL: `${hosted}?sslmode=require` }).RAILIQ_DEPLOYMENT,
+    ).toBe("public_demo");
+    expect(() => loadServerEnv({ ...demo, DATABASE_URL: hosted })).toThrow(/DATABASE_URL/);
+    expect(() => loadServerEnv({ ...demo, DATABASE_URL: `${hosted}?sslmode=prefer` })).toThrow(
+      /DATABASE_URL/,
+    );
+    expect(() =>
+      loadServerEnv({
+        RAILIQ_DEPLOYMENT: "public_demo",
+        DATABASE_URL: `${hosted}?sslmode=require`,
+      }),
+    ).toThrow(/RAILIQ_SESSION_SECRET/);
+    expect(() => loadServerEnv({ ...demo })).toThrow(/DATABASE_URL/);
+    // Local mode still refuses a hosted database, even with TLS.
+    expect(() => loadServerEnv({ DATABASE_URL: `${hosted}?sslmode=require` })).toThrow(
+      /DATABASE_URL/,
+    );
   });
 });
 
@@ -154,5 +184,36 @@ describe("routing evaluation + static selection (M4)", () => {
     );
     expect(e.candidates).toEqual([]);
     expect(new Set(e.excluded.map((x) => x.reason))).toEqual(new Set(["no_pricing_agreement"]));
+  });
+});
+
+describe("public demo origin and cookies", () => {
+  it("rejects a non-https public origin and adds Secure to hosted session cookies", async () => {
+    const { loadServerEnv } = await import("../../lib/config/env.ts");
+    expect(() =>
+      loadServerEnv({
+        RAILIQ_DEPLOYMENT: "local",
+        RAILIQ_PUBLIC_ORIGIN: "http://railiq.example.app",
+      }),
+    ).toThrow(/RAILIQ_PUBLIC_ORIGIN/);
+    const { sessionCookie, clearedSessionCookie } = await import("../../lib/auth/session.ts");
+    expect(sessionCookie("t", 1000, true)).toMatch(/; Secure$/);
+    expect(sessionCookie("t", 1000)).not.toMatch(/Secure/);
+    expect(clearedSessionCookie(true)).toMatch(/; Secure$/);
+  });
+});
+
+describe("public demo requires its public origin", () => {
+  it("refuses to start without RAILIQ_PUBLIC_ORIGIN", async () => {
+    const { loadServerEnv } = await import("../../lib/config/env.ts");
+    expect(() =>
+      loadServerEnv({
+        RAILIQ_DEPLOYMENT: "public_demo",
+        DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+        RAILIQ_SESSION_SECRET: "sess_sim_" + "a".repeat(43),
+        RAILIQ_ADMIN_TOKEN: "adm_test_" + "b".repeat(43),
+        RAILIQ_SIM_WEBHOOK_SECRET: "whsec_sim_" + "c".repeat(43),
+      }),
+    ).toThrow(/RAILIQ_PUBLIC_ORIGIN/);
   });
 });

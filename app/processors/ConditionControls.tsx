@@ -25,11 +25,13 @@ const PRESET_HELP: Record<string, string> = {
  */
 export function ConditionControls({
   canControl,
+  publicDemo = false,
   presets,
   active,
   unavailable,
 }: {
   canControl: boolean;
+  publicDemo?: boolean;
   presets: string[];
   active: Window[];
   unavailable: Record<string, string>;
@@ -65,7 +67,9 @@ export function ConditionControls({
     <div>
       {!canControl ? (
         <p className="muted small">
-          Your role can view conditions but not change them (admin only, enforced by the server).
+          {publicDemo
+            ? "Disabled in the public demo so visitors cannot change what others see. Run RailIQ locally to try it."
+            : "Your role can view conditions but not change them (admin only, enforced by the server)."}
         </p>
       ) : null}
       <form

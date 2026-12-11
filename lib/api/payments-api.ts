@@ -64,6 +64,7 @@ import {
   type SimulationControls,
   type SimulatorScenario,
 } from "./ops-api.ts";
+import { clientKeyOf, createRateLimiter } from "./rate-limit.ts";
 import { createReadApi } from "./read-api.ts";
 import {
   can,
@@ -129,6 +130,11 @@ export interface ApiDeps {
   ) => "succeeded" | "failed";
   /** M6: processor health + circuit breakers. Absent = every processor admitted. */
   health?: HealthMonitor;
+  /**
+   * Public demo mode (ADR-045): mutations other than simulated payments are refused for every
+   * role, and payment creation is rate-limited per client address and per site.
+   */
+  publicDemo?: boolean;
   /** M6: synthetic per-provider webhook signing secrets. Absent provider = no webhook endpoint. */
   webhookSecrets?: Partial<Record<ProviderId, string>>;
   /** M6: a response slower than this is treated as not received (outcome unknown). Default 8 s. */
@@ -387,12 +393,29 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
   }
 
   const INTEGRATION_PERMISSIONS: ReadonlySet<Permission> = new Set(["read", "export", "simulate"]);
+  const PUBLIC_DEMO_PERMISSIONS: ReadonlySet<Permission> = new Set(["read", "export", "simulate"]);
+  const demoLimiter = deps.publicDemo
+    ? createRateLimiter({
+        perClient: { limit: 20, windowMs: 10 * 60_000 },
+        perSite: { limit: 1_000, windowMs: 24 * 60 * 60_000 },
+      })
+    : null;
+
+  const permits = (p: Principal, permission: Permission) =>
+    (p.role === "integration"
+      ? INTEGRATION_PERMISSIONS.has(permission)
+      : can(p.role, permission)) &&
+    (!deps.publicDemo || PUBLIC_DEMO_PERMISSIONS.has(permission));
 
   async function authorize(req: Request, permission: Permission): Promise<Principal> {
     const p = await resolvePrincipal(req);
-    const allowed =
-      p.role === "integration" ? INTEGRATION_PERMISSIONS.has(permission) : can(p.role, permission);
-    if (!allowed) {
+    if (!permits(p, permission)) {
+      if (deps.publicDemo && !PUBLIC_DEMO_PERMISSIONS.has(permission))
+        throw new ApiError(
+          403,
+          "disabled_in_public_demo",
+          `${permission.replace("_", " ")} is disabled in the public demo; run RailIQ locally to try it`,
+        );
       throw new ApiError(
         403,
         "forbidden",
@@ -1023,6 +1046,20 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
     const scope = await authenticate(req, "simulate");
     const key = idempotencyKey(req);
     const body = parseWith(CreatePaymentBody, await readJson(req));
+    if (demoLimiter) {
+      const refused = demoLimiter.take(clientKeyOf(req), clock.now().getTime());
+      if (refused)
+        throw new ApiError(
+          429,
+          "rate_limited",
+          refused.scope === "client"
+            ? "The public demo allows 20 simulated payments per visitor every 10 minutes"
+            : "The public demo has reached its daily limit of simulated payments; try again tomorrow",
+          true,
+          null,
+          { retry_after_s: refused.retryAfterS },
+        );
+    }
     const scenarioRaw = body.metadata?.[SIMULATION_SCENARIO_KEY];
     const scenario =
       scenarioRaw === undefined
@@ -2096,22 +2133,22 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
           { user: { user_id: user.user_id, display_name: user.display_name, role: user.role } },
           ctx,
           {
-            "set-cookie": sessionCookie(token),
+            "set-cookie": sessionCookie(token, undefined, deps.publicDemo === true),
           },
         );
       }
       if (method === "DELETE") {
         checkOrigin(req);
-        return respond(200, { signed_out: true }, ctx, { "set-cookie": clearedSessionCookie() });
+        return respond(200, { signed_out: true }, ctx, {
+          "set-cookie": clearedSessionCookie(deps.publicDemo === true),
+        });
       }
       throw new ApiError(405, "method_not_allowed", `${method} not allowed here`);
     }
     if (path === "/api/v1/me" && method === "GET") {
       const p = await authorize(req, "read");
       const user = p.user_id ? await deps.store.getUser(p.user_id) : null;
-      const perms = (Object.keys(PERMISSIONS) as Permission[]).filter((x) =>
-        p.role === "integration" ? INTEGRATION_PERMISSIONS.has(x) : can(p.role, x),
-      );
+      const perms = (Object.keys(PERMISSIONS) as Permission[]).filter((x) => permits(p, x));
       return respond(
         200,
         {
@@ -2120,6 +2157,7 @@ export function createPaymentService(deps: ApiDeps): PaymentService {
           user: user && { user_id: user.user_id, display_name: user.display_name },
           scope: { merchant_id: p.merchant_id, environment: p.environment },
           permissions: perms,
+          public_demo: deps.publicDemo === true,
         },
         ctx,
       );

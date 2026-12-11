@@ -113,6 +113,8 @@ function getRuntime(): Runtime | null {
     webhookSecrets: secrets,
     runId: LIVE_RUN_ID,
     simulation: simulationControls(simulation),
+    publicDemo: env.RAILIQ_DEPLOYMENT === "public_demo",
+    ...(env.RAILIQ_PUBLIC_ORIGIN ? { allowedOrigins: [env.RAILIQ_PUBLIC_ORIGIN] } : {}),
     ...(env.RAILIQ_SESSION_SECRET ? { sessionSecret: env.RAILIQ_SESSION_SECRET } : {}),
   });
   const runtime: Runtime = {

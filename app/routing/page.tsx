@@ -64,6 +64,7 @@ export default async function Routing() {
           strategies={[...STRATEGIES]}
           credentials={creds.data}
           permissions={me.permissions}
+          publicDemo={me.public_demo}
         />
 
         <section aria-labelledby="audit-h" className="card">

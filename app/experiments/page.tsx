@@ -73,7 +73,9 @@ export default async function Experiments() {
           <LabForm options={options} running={list.running} />
         ) : (
           <p className="state" role="note">
-            Your role ({me.role}) can read experiments. Analysts and admins can start lab runs.
+            {me.public_demo
+              ? "Starting lab runs is disabled in the public demo. The reference experiments below are stored results; `npm run experiment` reproduces them locally."
+              : `Your role (${me.role}) can read experiments. Analysts and admins can start lab runs.`}
           </p>
         )}
         <section aria-labelledby="lab-runs-h" className="card">

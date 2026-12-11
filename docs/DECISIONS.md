@@ -735,3 +735,45 @@ never reaches 30 requests in 60 s. **Decision: keep the V1 breaker configuration
 as a known limitation.** The breaker is not re-tuned after seeing the result. A change of scope,
 minimum volume or window would be a new, versioned breaker config, evaluated by a new
 experiment. That is candidate work for M10 alongside drift and adaptive routing.
+
+## ADR-045 Public demo deployment: one Heroku dyno, Supabase Postgres, restricted roles (2026-12-10, accepted)
+
+**Context.** The server keeps the simulated world, breakers, background worker and lab jobs in
+process memory (ADR-031, ADR-040, ADR-043), so it needs one long-running Node process, not
+serverless functions. Sign-in has no passwords (ADR-034), so on a shared public site every
+visitor could otherwise act as admin. Per-visitor workspaces (SEC-05) are planned work.
+
+**Decision.**
+
+- **Hosting:** one Heroku web dyno, built with the standard Node.js buildpack (`Procfile`,
+  `heroku-postbuild`), so the app can be created and connected to GitHub from the dashboard. The
+  `Dockerfile` builds an equivalent image for other hosts. The database is Supabase Postgres
+  through its session pooler (TLS, prepared statements supported). DigitalOcean App Platform was
+  considered first and dropped at the owner's preference; either fits the one-instance model.
+- **`RAILIQ_DEPLOYMENT=public_demo`** is an explicit mode. Only in this mode may `DATABASE_URL`
+  point to a non-local host, and then only with `sslmode=require` (or stricter). Every server
+  secret must be set, and `RAILIQ_PUBLIC_ORIGIN` (the site's https origin) is required: behind
+  the hosting proxy the server can't infer its public origin, and cookie-authenticated
+  mutations must come from it. Session cookies get the `Secure` attribute. Local development is
+  unchanged and still refuses remote databases.
+- **Restricted permissions in public demo mode:** every role keeps `read`, `export` and
+  `simulate`. `draft_policy`, `activate_policy`, `run_experiment`, `control_simulation` and
+  `run_recovery` are refused by the server and shown as disabled with a note in the UI. No
+  visitor can change what another visitor sees, apart from adding simulated payments.
+- **Simulated payments are rate-limited** in public demo mode: 20 per client address per 10 minutes
+  and 1,000 per day for the whole site, in memory (one instance). Excess requests get `429`. The
+  client address is the LAST `X-Forwarded-For` entry, the one the router appends; earlier
+  entries come from the client and could be forged.
+- **Data:** the hosted database is loaded from a curated copy of the local dev database:
+  reference experiments only (no lab or test runs), no API keys, no audit entries. Produced by
+  `scripts/publish-db.sh`, which the owner runs with the target URL in their own shell.
+- **Model files** are regenerated at build time by the seeded, deterministic `bootstrap` and
+  `train` steps. The build checks their SHA-256 against `deploy/model.sha256`.
+
+**Consequences.** One instance means a restart drops in-memory state (breaker history, running
+jobs), as locally. The site is a shared world: visitors' simulated payments appear for
+everyone. Real authentication and isolated workspaces remain M14.
+
+**Alternatives rejected.** Vercel: stateful in-process runtime and long jobs don't fit
+short-lived functions. Everyone-as-admin with a nightly reset: one visitor's outage would affect
+everyone until the reset.

@@ -78,6 +78,14 @@ export function Shell({
         <div className="banner" role="note">
           <strong>Simulation</strong> · synthetic data · mock providers (PSP A/B/C are simulated) ·
           not a production system, no real payments
+          {me.public_demo ? (
+            <>
+              {" "}
+              · <strong>Public demo:</strong> browse everything and submit simulated payments;
+              controls that change shared settings are disabled ·{" "}
+              <a href="https://github.com/T-mayne/RailIQ">source on GitHub</a>
+            </>
+          ) : null}
         </div>
         <header className="topbar">
           <div>
