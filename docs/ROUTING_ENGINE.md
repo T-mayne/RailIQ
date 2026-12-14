@@ -53,7 +53,7 @@ reconciled later and never overwrite estimates.
 Fixture: $100 → A 2.9%+$0.30 = $3.20; B 2.5%+$0.30 = $2.80; C 2.2%+$0.30 = $2.50. If A later
 reports $3.45: variance $0.25; expected proceeds $96.80, actual $96.55.
 
-## 5. Strategies (M5 ✅: `lib/routing/strategies.ts`, ADR-026)
+## 5. Strategies (M5 : `lib/routing/strategies.ts`, ADR-026)
 
 Implemented: each strategy has one primary objective over eligible candidates, then the
 tie-break chain below; the deciding rule is stored as `tie_break_rule`. Round robin = seeded
